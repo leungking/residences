@@ -1,0 +1,981 @@
+import app from 'flarum/forum/app';
+import Component from 'flarum/common/Component';
+import { extend } from 'flarum/common/extend';
+import User from 'flarum/common/models/User';
+import LinkButton from 'flarum/common/components/LinkButton';
+import PostsUserPage from 'flarum/forum/components/PostsUserPage';
+import SessionDropdown from 'flarum/forum/components/SessionDropdown';
+import m from 'mithril';
+
+const SOURCE_LABELS: Record<string, string> = {
+  owner: '业主码',
+  resident: '住户码',
+  merchant: '商家码',
+  official: '公务码',
+};
+
+// One shared house-line format, used by both /my-houses and the
+// profile-page section so the two can never drift apart.
+function houseLine(h: any): string {
+  const source = h.source_type ? SOURCE_LABELS[h.source_type] : null;
+  return (
+    `${h.community}${h.building}${h.unit}${h.room_no} · ${h.layout_name || ''} · ${h.forecast_area ? h.forecast_area + '㎡' : ''}` +
+    (source ? ` · 认证来源：${source}` : '')
+  );
+}
+
+// ---- Personal loan section (per verified house on /my-houses) ----
+// Mirrors the old site's mortgage module: saved plans, schedule summary,
+// early-repayment trials, commercial-to-fund conversions, per-plan rate
+// history, and next-repayment reminders. All data is actor-scoped on the
+// server: a plan is only ever returned for its owner, and a plan can only
+// be created for a house the actor is certified for. This section is
+// mounted on /my-houses only — never on profile pages — so no loan data
+// can appear where another user could see it.
+
+const INPUT_STYLE: Record<string, string> = {
+  width: '100%',
+  boxSizing: 'border-box',
+  fontSize: '16px',
+  color: '#111827',
+  backgroundColor: '#ffffff',
+  border: '1px solid #cbd5e1',
+  borderRadius: '6px',
+  padding: '10px 12px',
+};
+
+// Same robust select style as the admin settings dropdowns (appearance
+// none + drawn arrow + 48px height): native menulist buttons clip CJK
+// text on mobile, this one does not.
+const SELECT_STYLE: Record<string, string> = {
+  width: '100%',
+  boxSizing: 'border-box',
+  color: '#111827',
+  backgroundColor: '#ffffff',
+  border: '1px solid #cbd5e1',
+  borderRadius: '6px',
+  height: '48px',
+  padding: '0 36px 0 12px',
+  fontSize: '16px',
+  lineHeight: 'normal',
+  appearance: 'none',
+  WebkitAppearance: 'none',
+  backgroundImage:
+    "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1l5 5 5-5' fill='none' stroke='%23111827' stroke-width='2'/></svg>\")",
+  backgroundRepeat: 'no-repeat',
+  backgroundPosition: 'right 12px center',
+  backgroundSize: '12px 8px',
+};
+
+const LOAN_MODE_LABELS: Record<string, string> = {
+  commercial: '商贷',
+  combined: '组合贷',
+  gjj: '纯公积金',
+};
+
+const METHOD_LABELS: Record<string, string> = {
+  equal_installment: '等额本息',
+  equal_principal: '等额本金',
+};
+
+const EARLY_MODE_LABELS: Record<string, string> = {
+  reduce_payment: '减少月供',
+  shorten_term: '缩短年限',
+};
+
+function fmtMoney(n: any): string {
+  const v = Number(n || 0);
+  return '¥' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function fmtRate(n: any): string {
+  return Number(n || 0).toFixed(3) + '%';
+}
+
+function daysUntil(dateStr: string): number {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const d = new Date(dateStr + 'T00:00:00');
+  return Math.round((d.getTime() - today.getTime()) / 86400000);
+}
+
+function apiError(err: any): string {
+  try {
+    const detail = err && err.response && err.response.errors && err.response.errors[0] && err.response.errors[0].detail;
+    if (detail) return detail;
+  } catch (e) {
+    // fall through
+  }
+  return '请求失败，请稍后再试。';
+}
+
+function emptyPlanForm(): any {
+  return {
+    name: '',
+    loan_mode: 'commercial',
+    total_price: '',
+    loan_total: '1000000',
+    commercial_amount: '',
+    commercial_rate: '3.05',
+    gjj_amount: '',
+    gjj_rate: '2.6',
+    term_months: '360',
+    method: 'equal_installment',
+    first_repayment_date: '',
+  };
+}
+
+function planToForm(plan: any): any {
+  return {
+    name: plan.name || '',
+    loan_mode: plan.loan_mode,
+    total_price: plan.total_price ? String(plan.total_price) : '',
+    loan_total: String(plan.loan_total),
+    commercial_amount: plan.commercial_amount ? String(plan.commercial_amount) : '',
+    commercial_rate: String(plan.commercial_rate),
+    gjj_amount: plan.gjj_amount ? String(plan.gjj_amount) : '',
+    gjj_rate: String(plan.gjj_rate),
+    term_months: String(plan.term_months),
+    method: plan.method,
+    first_repayment_date: plan.first_repayment_date || '',
+  };
+}
+
+// Effective commercial/fund split for the form: commercial mode puts the
+// whole loan in commercial, gjj mode in fund, combined uses the entered
+// fund amount (blank = min(700000, loan total), same default as the old
+// site) and the remainder in commercial.
+function formAmounts(form: any): { commercial: number; gjj: number } {
+  const total = Number(form.loan_total || 0);
+  if (form.loan_mode === 'commercial') return { commercial: total, gjj: 0 };
+  if (form.loan_mode === 'gjj') return { commercial: 0, gjj: total };
+  const gjj = form.gjj_amount !== '' ? Number(form.gjj_amount) : Math.min(700000, total);
+  return { commercial: total - gjj, gjj };
+}
+
+class HouseLoanSection extends Component {
+  house: any;
+  feed: any;
+  plans: any[] = [];
+  loading: boolean = true;
+  error: string | null = null;
+  notice: string | null = null;
+  formOpen: boolean = false;
+  editingId: number | null = null;
+  form: any = emptyPlanForm();
+  formBusy: boolean = false;
+  formError: string | null = null;
+  detailId: number | null = null;
+  detail: any = null;
+  detailLoading: boolean = false;
+  showSchedule: boolean = false;
+  earlyForm: any = { repay_date: '', amount: '', mode: 'reduce_payment' };
+  convForm: any = { convert_date: '', amount: '', gjj_rate: '2.6' };
+  rateForm: any = { part_key: 'commercial', effective_date: '', new_rate: '' };
+  trialBusy: string | null = null;
+  trialError: string | null = null;
+
+  oninit(vnode: any) {
+    super.oninit(vnode);
+    this.house = vnode.attrs.house;
+    this.feed = vnode.attrs.feed;
+    this.loadPlans();
+  }
+
+  loadPlans() {
+    this.loading = true;
+    (app as any)
+      .request({ method: 'GET', url: '/api/hooey/mortgages?residence_id=' + this.house.id })
+      .then(
+        (res: any) => {
+          this.plans = res.data || [];
+          this.loading = false;
+          m.redraw();
+        },
+        (err: any) => {
+          this.error = apiError(err);
+          this.loading = false;
+          m.redraw();
+        }
+      );
+  }
+
+  openNewForm() {
+    this.form = emptyPlanForm();
+    this.editingId = null;
+    this.formError = null;
+    this.formOpen = true;
+  }
+
+  openEditForm(plan: any) {
+    this.form = planToForm(plan);
+    this.editingId = plan.id;
+    this.formError = null;
+    this.formOpen = true;
+    this.detailId = null;
+    this.detail = null;
+  }
+
+  submitForm() {
+    const amounts = formAmounts(this.form);
+    const body: any = {
+      residence_id: this.house.id,
+      name: this.form.name,
+      loan_mode: this.form.loan_mode,
+      total_price: this.form.total_price === '' ? 0 : Number(this.form.total_price),
+      loan_total: Number(this.form.loan_total),
+      commercial_amount: amounts.commercial,
+      commercial_rate: Number(this.form.commercial_rate),
+      gjj_amount: amounts.gjj,
+      gjj_rate: Number(this.form.gjj_rate),
+      term_months: Number(this.form.term_months),
+      method: this.form.method,
+      first_repayment_date: this.form.first_repayment_date,
+    };
+    this.formBusy = true;
+    this.formError = null;
+    const req = this.editingId
+      ? (app as any).request({ method: 'PATCH', url: '/api/hooey/mortgages/' + this.editingId, body })
+      : (app as any).request({ method: 'POST', url: '/api/hooey/mortgages', body });
+    req.then(
+      () => {
+        this.formBusy = false;
+        this.formOpen = false;
+        this.notice = this.editingId ? '方案已保存。' : '方案已创建。';
+        this.loadPlans();
+        m.redraw();
+      },
+      (err: any) => {
+        this.formBusy = false;
+        this.formError = apiError(err);
+        m.redraw();
+      }
+    );
+  }
+
+  deletePlan(plan: any) {
+    if (!window.confirm('确定删除该贷款方案吗？相关的提前还款、商转公与利率记录会一并删除。')) return;
+    (app as any)
+      .request({ method: 'DELETE', url: '/api/hooey/mortgages/' + plan.id })
+      .then(
+        () => {
+          if (this.detailId === plan.id) {
+            this.detailId = null;
+            this.detail = null;
+          }
+          this.notice = '方案已删除。';
+          this.loadPlans();
+          m.redraw();
+        },
+        (err: any) => {
+          this.notice = apiError(err);
+          m.redraw();
+        }
+      );
+  }
+
+  toggleDetail(plan: any) {
+    if (this.detailId === plan.id) {
+      this.detailId = null;
+      this.detail = null;
+      return;
+    }
+    this.detailId = plan.id;
+    this.detailLoading = true;
+    this.showSchedule = false;
+    this.earlyForm = { repay_date: '', amount: '', mode: 'reduce_payment' };
+    this.convForm = { convert_date: '', amount: '', gjj_rate: '2.6' };
+    this.rateForm = { part_key: 'commercial', effective_date: '', new_rate: '' };
+    this.trialError = null;
+    (app as any)
+      .request({ method: 'GET', url: '/api/hooey/mortgages/' + plan.id })
+      .then(
+        (res: any) => {
+          this.detail = res.data;
+          this.detailLoading = false;
+          m.redraw();
+        },
+        (err: any) => {
+          this.notice = apiError(err);
+          this.detailLoading = false;
+          this.detailId = null;
+          m.redraw();
+        }
+      );
+  }
+
+  addTrial(kind: string) {
+    const planId = this.detailId;
+    if (!planId) return;
+    let url = '';
+    let body: any = {};
+    if (kind === 'early') {
+      url = '/api/hooey/mortgages/' + planId + '/early-repays';
+      body = { repay_date: this.earlyForm.repay_date, amount: Number(this.earlyForm.amount), mode: this.earlyForm.mode };
+    } else if (kind === 'conv') {
+      url = '/api/hooey/mortgages/' + planId + '/conversions';
+      body = { convert_date: this.convForm.convert_date, amount: Number(this.convForm.amount), gjj_rate: Number(this.convForm.gjj_rate) };
+    } else {
+      url = '/api/hooey/mortgages/' + planId + '/rate-changes';
+      body = { part_key: this.rateForm.part_key, effective_date: this.rateForm.effective_date, new_rate: Number(this.rateForm.new_rate) };
+    }
+    this.trialBusy = kind;
+    this.trialError = null;
+    (app as any)
+      .request({ method: 'POST', url, body })
+      .then(
+        () => {
+          this.trialBusy = null;
+          this.notice = '已添加。';
+          // Refresh the open detail and the plan summaries in place.
+          (app as any)
+            .request({ method: 'GET', url: '/api/hooey/mortgages/' + planId })
+            .then(
+              (res: any) => {
+                this.detail = res.data;
+                this.loadPlans();
+                m.redraw();
+              },
+              () => m.redraw()
+            );
+          m.redraw();
+        },
+        (err: any) => {
+          this.trialBusy = null;
+          this.trialError = apiError(err);
+          m.redraw();
+        }
+      );
+  }
+
+  deleteTrial(kind: string, rowId: number) {
+    const planId = this.detailId;
+    if (!planId) return;
+    const seg = kind === 'early' ? 'early-repays' : kind === 'conv' ? 'conversions' : 'rate-changes';
+    (app as any)
+      .request({ method: 'DELETE', url: '/api/hooey/mortgages/' + planId + '/' + seg + '/' + rowId })
+      .then(
+        () => {
+          this.notice = '已删除。';
+          this.loadPlans();
+          (app as any)
+            .request({ method: 'GET', url: '/api/hooey/mortgages/' + planId })
+            .then(
+              (res: any) => {
+                this.detail = res.data;
+                m.redraw();
+              },
+              () => m.redraw()
+            );
+          m.redraw();
+        },
+        (err: any) => {
+          this.notice = apiError(err);
+          m.redraw();
+        }
+      );
+  }
+
+  field(label: string, input: any) {
+    return m('div', { style: 'margin-bottom:10px;' }, [m('label', { style: 'display:block; font-size:16px; margin-bottom:4px;' }, label), input]);
+  }
+
+  textInput(key: string, attrs: any = {}) {
+    return m('input', {
+      style: INPUT_STYLE,
+      type: attrs.type || 'text',
+      step: attrs.step,
+      min: attrs.min,
+      max: attrs.max,
+      placeholder: attrs.placeholder || '',
+      value: this.form[key],
+      oninput: (e: any) => {
+        this.form[key] = e.target.value;
+      },
+    });
+  }
+
+  selectInput(key: string, options: [string, string][], onChange?: (v: string) => void) {
+    return m(
+      'select',
+      {
+        style: SELECT_STYLE,
+        value: this.form[key],
+        onchange: (e: any) => {
+          this.form[key] = e.target.value;
+          if (onChange) onChange(e.target.value);
+        },
+      },
+      options.map(([v, l]) => m('option', { value: v }, l))
+    );
+  }
+
+  viewForm() {
+    const f = this.form;
+    const amounts = formAmounts(f);
+    return m('div.HooeyLoan-form', { style: 'border:1px solid #e5e7eb; border-radius:8px; padding:12px; margin-top:10px;' }, [
+      m('h4', { style: 'font-size:16px; margin:0 0 10px;' }, this.editingId ? '编辑贷款方案' : '新建贷款方案'),
+      this.feed
+        ? m('p', { style: 'font-size:14px; color:#6b7280; margin:0 0 10px;' }, [
+            '参考利率：LPR 5年期 ',
+            fmtRate(this.feed.lpr_5y ? this.feed.lpr_5y.rate : null),
+            ' · 商贷 ',
+            fmtRate(this.feed.sz_commercial ? this.feed.sz_commercial.rate : null),
+            ' · 公积金 ',
+            fmtRate(this.feed.gjj_over5y ? this.feed.gjj_over5y.rate : null),
+          ])
+        : null,
+      this.field('方案名称', this.textInput('name', { placeholder: '如 首套房贷（不填则为“房贷方案”）' })),
+      this.field('贷款方式', this.selectInput('loan_mode', [
+        ['commercial', '商贷'],
+        ['combined', '组合贷'],
+        ['gjj', '纯公积金'],
+      ])),
+      this.field('购房总价（元，可不填）', this.textInput('total_price', { type: 'number', step: '10000', min: '0' })),
+      this.field('贷款总额（元）', this.textInput('loan_total', { type: 'number', step: '10000', min: '1' })),
+      f.loan_mode !== 'gjj'
+        ? this.field('商贷年利率（%）', this.textInput('commercial_rate', { type: 'number', step: '0.001', min: '0', max: '20' }))
+        : null,
+      f.loan_mode !== 'commercial'
+        ? this.field('公积金年利率（%）', this.textInput('gjj_rate', { type: 'number', step: '0.001', min: '0', max: '20' }))
+        : null,
+      f.loan_mode === 'combined'
+        ? m('div', [
+            this.field('公积金贷款额（元，不填默认 70 万封顶）', this.textInput('gjj_amount', { type: 'number', step: '10000', min: '0' })),
+            m('p', { style: 'font-size:14px; color:#6b7280; margin:0 0 10px;' }, `组合分配：商贷 ${fmtMoney(amounts.commercial)} · 公积金 ${fmtMoney(amounts.gjj)}`),
+          ])
+        : null,
+      this.field('贷款期限（月，最长 684）', this.textInput('term_months', { type: 'number', min: '1', max: '684' })),
+      this.field('还款方式', this.selectInput('method', [
+        ['equal_installment', '等额本息'],
+        ['equal_principal', '等额本金'],
+      ])),
+      this.field('首次还款日', this.textInput('first_repayment_date', { type: 'date' })),
+      this.formError ? m('p', { style: 'color:#dc2626; font-size:16px;' }, this.formError) : null,
+      m('div', { style: 'display:flex; flex-wrap:wrap; gap:8px;' }, [
+        m('button.Button.Button--primary', { type: 'button', disabled: this.formBusy, onclick: () => this.submitForm() }, this.formBusy ? '保存中…' : '保存方案'),
+        m('button.Button', { type: 'button', onclick: () => { this.formOpen = false; } }, '取消'),
+      ]),
+    ]);
+  }
+
+  viewSummary(plan: any) {
+    const s = plan.summary;
+    if (!s) return null;
+    const next = s.next;
+    const days = next && next.date ? daysUntil(next.date) : null;
+    return m('div', { style: 'font-size:16px; line-height:1.7;' }, [
+      plan.method === 'equal_principal'
+        ? m('div', `首月月供 ${fmtMoney(s.first_payment)}，月递减 ${fmtMoney(s.monthly_decline)}`)
+        : m('div', `月供 ${fmtMoney(s.first_payment)}`),
+      m('div', `总利息 ${fmtMoney(s.total_interest)} · 还款总额 ${fmtMoney(s.total_payment)}`),
+      m('div', `共 ${s.count} 期${s.end_date ? '，至 ' + s.end_date : ''}`),
+      next
+        ? m('div', { style: days !== null && days <= 7 ? 'color:#dc2626; font-weight:bold;' : '' }, [
+            `下次还款：${next.date}（第 ${next.n} 期）${fmtMoney(next.payment)}`,
+            days !== null && days <= 7 ? (days === 0 ? ' · 今天到期' : ` · ${days} 天内到期`) : '',
+          ])
+        : m('div', '暂无未来还款。'),
+    ]);
+  }
+
+  viewDetail() {
+    const d = this.detail;
+    if (!d) return null;
+    const plan = d.plan;
+    const s = d.summary;
+    const sched = s.schedule;
+    return m('div.HooeyLoan-detail', { style: 'border:1px solid #e5e7eb; border-radius:8px; padding:12px; margin-top:10px;' }, [
+      m('h4', { style: 'font-size:16px; margin:0 0 10px;' }, '方案详情'),
+      this.viewSummary({ method: plan.method, summary: { ...s, next: s.next } }),
+      d.base
+        ? m('p', { style: 'font-size:16px; margin:8px 0 0;' }, `相比原计划：省利息 ${fmtMoney(d.base.total_interest - s.total_interest)}（原总利息 ${fmtMoney(d.base.total_interest)}）`)
+        : null,
+      m('h5', { style: 'font-size:16px; margin:16px 0 8px;' }, '提前还款试算'),
+      d.early.length
+        ? m('ul', { style: 'list-style:none; padding:0; margin:0 0 10px;' }, d.early.map((e: any) =>
+            m('li', { style: 'display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #f3f4f6; font-size:16px;' }, [
+              m('span', `${e.repay_date} · ${fmtMoney(e.amount)} · ${EARLY_MODE_LABELS[e.mode] || e.mode}`),
+              m('button.Button.Button--link', { type: 'button', onclick: () => this.deleteTrial('early', e.id) }, '删除'),
+            ])))
+        : m('p', { style: 'font-size:16px;' }, '暂无提前还款记录。'),
+      m('div', [
+        this.field('还款日（未来还款日）', m('select', {
+          style: SELECT_STYLE,
+          value: this.earlyForm.repay_date,
+          onchange: (e: any) => { this.earlyForm.repay_date = e.target.value; },
+        }, [
+          m('option', { value: '' }, d.future_dates.length ? '请选择还款日' : '请先设置首次还款日'),
+          ...d.future_dates.map((dt: string) => m('option', { value: dt }, dt)),
+        ])),
+        this.field('提前还款金额（元）', m('input', {
+          style: INPUT_STYLE, type: 'number', step: '10000', min: '1', value: this.earlyForm.amount,
+          oninput: (e: any) => { this.earlyForm.amount = e.target.value; },
+        })),
+        this.field('提前还款方式', m('select', {
+          style: SELECT_STYLE,
+          value: this.earlyForm.mode,
+          onchange: (e: any) => { this.earlyForm.mode = e.target.value; },
+        }, [
+          m('option', { value: 'reduce_payment' }, '减少月供'),
+          m('option', { value: 'shorten_term' }, '缩短年限'),
+        ])),
+        m('button.Button.Button--primary', { type: 'button', disabled: this.trialBusy === 'early', onclick: () => this.addTrial('early') }, this.trialBusy === 'early' ? '添加中…' : '添加提前还款'),
+      ]),
+      d.has_commercial ? m('div', [
+        m('h5', { style: 'font-size:16px; margin:16px 0 8px;' }, '商转公试算'),
+        d.conversions.length
+          ? m('ul', { style: 'list-style:none; padding:0; margin:0 0 10px;' }, d.conversions.map((c: any) =>
+              m('li', { style: 'display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #f3f4f6; font-size:16px;' }, [
+                m('span', `${c.convert_date} · ${fmtMoney(c.amount)} · 公积金利率 ${fmtRate(c.gjj_rate)}`),
+                m('button.Button.Button--link', { type: 'button', onclick: () => this.deleteTrial('conv', c.id) }, '删除'),
+              ])))
+          : m('p', { style: 'font-size:16px;' }, '暂无商转公记录。'),
+        this.field('转贷日期（未来还款日）', m('select', {
+          style: SELECT_STYLE,
+          value: this.convForm.convert_date,
+          onchange: (e: any) => { this.convForm.convert_date = e.target.value; },
+        }, [
+          m('option', { value: '' }, d.future_dates.length ? '请选择转贷日期' : '请先设置首次还款日'),
+          ...d.future_dates.map((dt: string) => m('option', { value: dt }, dt)),
+        ])),
+        this.field('转贷金额（元）', m('input', {
+          style: INPUT_STYLE, type: 'number', step: '10000', min: '1', value: this.convForm.amount,
+          oninput: (e: any) => { this.convForm.amount = e.target.value; },
+        })),
+        this.field('转后公积金年利率（%）', m('input', {
+          style: INPUT_STYLE, type: 'number', step: '0.001', min: '0', max: '20', value: this.convForm.gjj_rate,
+          oninput: (e: any) => { this.convForm.gjj_rate = e.target.value; },
+        })),
+        m('button.Button.Button--primary', { type: 'button', disabled: this.trialBusy === 'conv', onclick: () => this.addTrial('conv') }, this.trialBusy === 'conv' ? '添加中…' : '添加商转公'),
+      ]) : null,
+      m('h5', { style: 'font-size:16px; margin:16px 0 8px;' }, '利率历史'),
+      d.rate_changes.length
+        ? m('ul', { style: 'list-style:none; padding:0; margin:0 0 10px;' }, d.rate_changes.map((r: any) =>
+            m('li', { style: 'display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #f3f4f6; font-size:16px;' }, [
+              m('span', `${r.effective_date} 起 · ${r.part_key === 'commercial' ? '商贷' : '公积金'} → ${fmtRate(r.new_rate)}${r.is_auto ? '（自动）' : ''}`),
+              m('button.Button.Button--link', { type: 'button', onclick: () => this.deleteTrial('rate', r.id) }, '删除'),
+            ])))
+        : m('p', { style: 'font-size:16px;' }, '暂无利率变动记录。'),
+      m('div', [
+        this.field('部位', m('select', {
+          style: SELECT_STYLE,
+          value: this.rateForm.part_key,
+          onchange: (e: any) => { this.rateForm.part_key = e.target.value; },
+        }, [
+          ...(d.has_commercial ? [m('option', { value: 'commercial' }, '商贷')] : []),
+          ...(d.has_gjj ? [m('option', { value: 'gjj' }, '公积金')] : []),
+        ])),
+        this.field('生效日期（将吸附到该日期后的首个还款日）', m('input', {
+          style: INPUT_STYLE, type: 'date', value: this.rateForm.effective_date,
+          oninput: (e: any) => { this.rateForm.effective_date = e.target.value; },
+        })),
+        this.field('新利率（%）', m('input', {
+          style: INPUT_STYLE, type: 'number', step: '0.001', min: '0', max: '20', value: this.rateForm.new_rate,
+          oninput: (e: any) => { this.rateForm.new_rate = e.target.value; },
+        })),
+        m('button.Button.Button--primary', { type: 'button', disabled: this.trialBusy === 'rate', onclick: () => this.addTrial('rate') }, this.trialBusy === 'rate' ? '添加中…' : '添加利率变动'),
+      ]),
+      this.trialError ? m('p', { style: 'color:#dc2626; font-size:16px;' }, this.trialError) : null,
+      sched && sched.periods.length
+        ? m('div', [
+            m('button.Button', {
+              type: 'button',
+              style: 'margin-top:16px;',
+              onclick: () => { this.showSchedule = !this.showSchedule; },
+            }, this.showSchedule ? `收起还款计划表（共 ${sched.count} 期）` : `展开还款计划表（共 ${sched.count} 期）`),
+            this.showSchedule
+              ? m('div', { style: 'overflow-x:auto; margin-top:8px;' }, [
+                  m('table', { style: 'border-collapse:collapse; font-size:14px; white-space:nowrap;' }, [
+                    m('thead', m('tr', ['期数', '还款日', '本金', '利息', '月供', '剩余本金'].map((h) =>
+                      m('th', { style: 'border:1px solid #e5e7eb; padding:6px 8px; text-align:left;' }, h)))),
+                    m('tbody', sched.periods.map((p: any) =>
+                      m('tr', [
+                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, p.n + (p.extra ? '（含提前还款 ' + fmtMoney(p.extra) + '）' : '') + (p.rate_changed ? '（利率调整）' : '')),
+                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, p.date || '—'),
+                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, fmtMoney(p.principal)),
+                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, fmtMoney(p.interest)),
+                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, fmtMoney(p.payment)),
+                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, fmtMoney(p.remaining)),
+                      ]))),
+                  ]),
+                ])
+              : null,
+          ])
+        : null,
+    ]);
+  }
+
+  view() {
+    return m('div.HooeyLoan', { style: 'margin-top:10px;' }, [
+      m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '贷款方案'),
+      this.loading ? m('p', { style: 'font-size:16px;' }, '加载中…') : null,
+      this.error ? m('p', { style: 'color:#dc2626; font-size:16px;' }, this.error) : null,
+      this.notice ? m('p', { style: 'font-size:16px; color:#15803d;' }, this.notice) : null,
+      !this.loading && !this.error
+        ? m('div', [
+            this.plans.map((plan: any) =>
+              m('div.HooeyLoan-plan', { key: plan.id, style: 'border:1px solid #e5e7eb; border-radius:8px; padding:12px; margin-bottom:10px;' }, [
+                m('div', { style: 'font-size:16px; font-weight:bold; margin-bottom:6px;' }, [
+                  plan.name,
+                  m('span', { style: 'font-weight:normal; color:#6b7280;' }, ` · ${LOAN_MODE_LABELS[plan.loan_mode] || plan.loan_mode} · ${METHOD_LABELS[plan.method] || plan.method} · ${fmtMoney(plan.loan_total)} · ${plan.term_months} 个月`),
+                ]),
+                this.viewSummary(plan),
+                m('div', { style: 'display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;' }, [
+                  m('button.Button', { type: 'button', onclick: () => this.toggleDetail(plan) }, this.detailId === plan.id ? '收起详情' : '详情'),
+                  m('button.Button', { type: 'button', onclick: () => this.openEditForm(plan) }, '编辑'),
+                  m('button.Button', { type: 'button', onclick: () => this.deletePlan(plan) }, '删除'),
+                ]),
+                this.detailId === plan.id
+                  ? (this.detailLoading ? m('p', { style: 'font-size:16px; margin-top:10px;' }, '加载中…') : this.viewDetail())
+                  : null,
+              ])
+            ),
+            this.formOpen ? this.viewForm() : m('button.Button.Button--primary', { type: 'button', onclick: () => this.openNewForm() }, '新增贷款方案'),
+          ])
+        : null,
+    ]);
+  }
+}
+
+// NOTE: Flarum 2.x DefaultResolver only accepts Component subclasses (or lazy
+// imports) as route components. A plain object component is treated as an
+// async import, called as a function, and the resulting error silently
+// redirects to the homepage. Hence this page is a Component subclass.
+class MyHousesPage extends Component {
+  loading: boolean = true;
+  houses: any[] = [];
+  error: string | null = null;
+  feed: any = null;
+
+  oninit(vnode: any) {
+    super.oninit(vnode);
+
+    // Guests only see the login prompt: no API request here, so no 403
+    // global alert is triggered.
+    if (!(app as any).session.user) {
+      this.error = '请先登录后查看。';
+      this.loading = false;
+      return;
+    }
+
+    (app as any)
+      .request({ method: 'GET', url: '/api/hooey/my-residences' })
+      .then(
+        (res: any) => {
+          this.houses = res.data || [];
+          this.loading = false;
+          m.redraw();
+        },
+        () => {
+          this.error = '请先登录后查看。';
+          this.loading = false;
+          m.redraw();
+        }
+      );
+
+    // Reference rates for the loan forms; failure is non-fatal (the
+    // forms carry their own editable defaults).
+    (app as any)
+      .request({ method: 'GET', url: '/api/hooey/mortgage-rates' })
+      .then(
+        (res: any) => {
+          this.feed = res.data || null;
+          m.redraw();
+        },
+        () => {}
+      );
+  }
+
+  view() {
+    if (this.loading) {
+      return m('div.HooeyMyHouses', m('p', '加载中…'));
+    }
+
+    if (this.error) {
+      return m('div.HooeyMyHouses', [m('h2', '我的房屋'), m('p', this.error)]);
+    }
+
+    if (!this.houses.length) {
+      return m('div.HooeyMyHouses', [
+        m('h2', '我的房屋'),
+        m(LinkButton, { href: (app as any).route('hooey.mortgage') }, '房贷计算 →'),
+        m('p', '暂无已认证房屋。'),
+      ]);
+    }
+
+    return m('div.HooeyMyHouses', [
+      m('h2', '我的房屋'),
+      m(LinkButton, { href: (app as any).route('hooey.mortgage') }, '房贷计算 →'),
+      m(
+        'div.HooeyMyHouses-list',
+        this.houses.map((h: any) =>
+          m('div.HooeyMyHouses-house', { key: h.id, style: 'margin-bottom:24px;' }, [
+            m('p', { style: 'font-size:16px; font-weight:bold;' }, houseLine(h)),
+            m(HouseLoanSection, { house: h, feed: this.feed }),
+          ])
+        )
+      ),
+    ]);
+  }
+}
+
+// Profile-page "我的房屋" section. It is only ever mounted on the
+// owner's own profile page (see withMyHousesSection); the component
+// itself also refuses to fetch or render without a session user, and
+// /api/hooey/my-residences only ever returns the actor's own houses,
+// so a house number can never leak to anyone but its owner.
+class MyHousesSection extends Component {
+  loading: boolean = true;
+  houses: any[] | null = null;
+
+  oninit(vnode: any) {
+    super.oninit(vnode);
+
+    if (!(app as any).session.user) {
+      this.loading = false;
+      return;
+    }
+
+    (app as any)
+      .request({ method: 'GET', url: '/api/hooey/my-residences' })
+      .then(
+        (res: any) => {
+          this.houses = res.data || [];
+          this.loading = false;
+          m.redraw();
+        },
+        () => {
+          // On any failure, render nothing: never claim an empty list
+          // when the data simply failed to load.
+          this.houses = null;
+          this.loading = false;
+          m.redraw();
+        }
+      );
+  }
+
+  view() {
+    if (this.loading) {
+      return m('div.HooeyProfileHouses', [m('h3', '我的房屋'), m('p', '加载中…')]);
+    }
+
+    if (this.houses === null) {
+      return null;
+    }
+
+    return m('div.HooeyProfileHouses', [
+      m('h3', '我的房屋'),
+      this.houses.length
+        ? m('ul.HooeyProfileHouses-list', this.houses.map((h: any) => m('li', houseLine(h))))
+        : m('p', '暂无已认证房屋。'),
+      m('div', [
+        m(LinkButton, { href: (app as any).route('hooey.my-houses') }, '查看我的房屋 →'),
+        ' ',
+        m(LinkButton, { href: (app as any).route('hooey.mortgage') }, '房贷计算 →'),
+      ]),
+    ]);
+  }
+}
+
+(app as any).initializers.add('leungking-residences', () => {
+  (app as any).routes['hooey.my-houses'] = {
+    path: '/my-houses',
+    component: MyHousesPage,
+  };
+
+  // Verified-resident badge: shown next to the author on posts and on
+  // the user profile card (both render user.badges()). Boolean only,
+  // never a house number, so it is safe to show publicly.
+  // Dedupe: group 6 already renders as the "认证住户" group badge
+  // (core adds it under key `group6`), which means the same thing, so
+  // only show this badge when the group badge is absent (e.g. users
+  // bound by an admin without the group).
+  // NOTE: use has(), not get(), for the existence check. Core
+  // ItemList.get() reads this._items[key].content, so a missing key
+  // throws TypeError; the try/catch below used to swallow that throw
+  // and skip the badge for exactly the users who should show it
+  // (verified but no group 6), while group-6 users worked fine.
+  extend((User as any).prototype, 'badges', function (this: any, badges: any) {
+    try {
+      const hasGroupBadge =
+        typeof badges.has === 'function' ? badges.has('group6') : false;
+      if (this.attribute('is_verified_resident') && !hasGroupBadge) {
+        badges.add(
+          'verified-resident',
+          m('li.Badge', { title: '已认证', style: { backgroundColor: '#1565C0' } }, '已认证'),
+          10
+        );
+      }
+    } catch (e) {
+      // Never break post rendering on a badge failure.
+    }
+  });
+
+  // Profile-page houses section: only on the owner's own profile page.
+  // Everyone else (including admins viewing someone else, and guests)
+  // gets the original content untouched — not even an empty hint — so
+  // no house number can leak. The section is keyed by the profile
+  // user id because Flarum reuses the page instance across profiles;
+  // a key change forces a fresh mount (and fresh fetch) per profile.
+  const withMyHousesSection = (proto: any) => {
+    extend(proto, 'content', function (this: any, original: any) {
+      const sessionUser = (app as any).session.user;
+      const pageUser = this.user;
+      if (!sessionUser || !pageUser || sessionUser.id() !== pageUser.id()) {
+        return original;
+      }
+      const section = m(MyHousesSection, { key: pageUser.id() });
+      return original === undefined || original === null ? section : [section, original];
+    });
+  };
+
+  // /u/:username is PostsUserPage (eagerly bundled, direct import above);
+  // the discussions tab is a lazy chunk, patched via onLoad like the
+  // sign-up modal below.
+  withMyHousesSection((PostsUserPage as any).prototype);
+  flarum.reg.onLoad('core', 'forum/components/DiscussionsUserPage', (DiscussionsUserPage: any) => {
+    withMyHousesSection(DiscussionsUserPage.prototype);
+  });
+
+  // Header user menu: quick links to the two personal forum pages.
+  // SessionDropdown only renders for logged-in users, so these items
+  // are login-only by construction. They point at forum pages, never
+  // at the admin backend.
+  extend((SessionDropdown as any).prototype, 'items', function (this: any, items: any) {
+    items.add(
+      'my-houses',
+      m(LinkButton, { icon: 'fas fa-home', href: (app as any).route('hooey.my-houses') }, '我的房屋'),
+      60
+    );
+    items.add(
+      'my-repairs',
+      m(LinkButton, { icon: 'fas fa-tools', href: (app as any).route('hooey.repairs') }, '我的维修单'),
+      55
+    );
+  });
+
+  // Sign-up modal: invite code + residence fields (backend validation is
+  // mandatory; these fields only make the form usable).
+  //
+  // NOTE (banner fix): SignUpModal is a lazily chunked core component. At
+  // boot time flarum.reg.get('core', 'forum/components/SignUpModal') returns
+  // undefined until its chunk loads, so touching .prototype synchronously
+  // here throws ("Cannot read properties of undefined") and Flarum shows the
+  // red "initialization failed" banner. Patch via reg.onLoad instead: the
+  // handler runs as soon as the module registers (immediately if it is
+  // already loaded, before the modal first renders otherwise).
+  const patchSignUpModal = (SignUpModal: any) => {
+    const proto: any = SignUpModal.prototype;
+    const origFields = proto.fields;
+    const origSubmitData = proto.submitData;
+
+    proto.fields = function (this: any) {
+    const items = origFields.call(this);
+
+    items.add(
+      'hooey-invite',
+      m('div.Form-group', [
+        m('label.label', '邀请码'),
+        m('input.FormControl', {
+          name: 'invite_code',
+          type: 'text',
+          placeholder: '邀请码',
+          'aria-label': '邀请码',
+          disabled: this.loading,
+          oninput: (e: any) => {
+            this.inviteCode = e.target.value;
+          },
+        }),
+      ]),
+      15
+    );
+
+    items.add(
+      'hooey-residence',
+      m('div.Form-group', [
+        m('label.label', '房屋（住户码必填，可搜索选择）'),
+        m('input.FormControl', {
+          name: 'residence_search',
+          type: 'text',
+          placeholder: '搜索小区/楼栋/房号，如 41栋、1002',
+          'aria-label': '搜索房屋',
+          disabled: this.loading,
+          value: this.residenceQuery || '',
+          oninput: (e: any) => {
+            this.residenceQuery = e.target.value;
+            // A fresh query invalidates any previous selection.
+            this.residenceId = null;
+            this.residenceLabel = null;
+            const q = (this.residenceQuery || '').trim();
+            if (this.residenceSearchTimer) clearTimeout(this.residenceSearchTimer);
+            if (q.length < 2) {
+              this.residenceResults = [];
+              m.redraw();
+              return;
+            }
+            this.residenceSearchTimer = setTimeout(() => {
+              (app as any)
+                .request({ method: 'GET', url: '/api/hooey/residences/search?q=' + encodeURIComponent(q) })
+                .then(
+                  (res: any) => {
+                    this.residenceResults = res.data || [];
+                    m.redraw();
+                  },
+                  () => {
+                    this.residenceResults = [];
+                    m.redraw();
+                  }
+                );
+            }, 300);
+          },
+        }),
+        this.residenceLabel
+          ? m('div', { style: 'margin-top:4px;' }, ['已选：', this.residenceLabel])
+          : null,
+        this.residenceResults && this.residenceResults.length
+          ? m(
+              'ul.HooeyResidenceSearch-results',
+              { style: 'list-style:none; padding:0; margin:4px 0 0; border:1px solid #ddd; max-height:200px; overflow:auto;' },
+              this.residenceResults.map((h: any) =>
+                m(
+                  'li',
+                  {
+                    style: 'padding:6px 8px; cursor:pointer;',
+                    onclick: () => {
+                      this.residenceId = h.id;
+                      this.residenceLabel = `${h.community}${h.building}${h.unit}${h.room_no}`;
+                      this.residenceQuery = this.residenceLabel;
+                      this.residenceResults = [];
+                      m.redraw();
+                    },
+                  },
+                  `${h.community}${h.building}${h.unit}${h.room_no}`
+                )
+              )
+            )
+          : null,
+      ]),
+      14
+    );
+
+    return items;
+  };
+
+    proto.submitData = function (this: any) {
+      const data = origSubmitData.call(this);
+
+      if (this.inviteCode) {
+        data.invite_code = this.inviteCode;
+      }
+
+      if (this.residenceId) {
+        data.residence_id = this.residenceId;
+      }
+
+      return data;
+    };
+  };
+
+  flarum.reg.onLoad('core', 'forum/components/SignUpModal', patchSignUpModal);
+});
