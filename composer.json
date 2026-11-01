@@ -1,0 +1,25 @@
+{
+  "autoload": {
+    "psr-4": {
+      "Hooey\\Residences\\": "src/"
+    }
+  },
+  "description": "Housing data and invite-code registration for the community forum.",
+  "extra": {
+    "flarum-extension": {
+      "icon": {
+        "backgroundColor": "#5b5bd6",
+        "color": "#ffffff",
+        "name": "fas fa-house"
+      },
+      "title": "房屋与邀请码"
+    }
+  },
+  "license": "MIT",
+  "name": "leungking/residences",
+  "require": {
+    "flarum/core": "^2.0"
+  },
+  "type": "flarum-extension",
+  "version": "1.0.0"
+}
