@@ -31,6 +31,45 @@ function houseLine(h: any): string {
   );
 }
 
+// Full house-information card for /my-houses: the owner's own certified
+// house with layout, areas, unit price and the sale total prominent.
+// Only ever rendered from /api/hooey/my-residences (actor-scoped), so
+// no other user can see these details.
+function houseInfoCard(h: any) {
+  const total = Number(h.sale_total_price || 0);
+  const money = (v: any) =>
+    '¥' + Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const row = (label: string, value: string) =>
+    m('div', { style: 'display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid #f3f4f6;' }, [
+      m('span', { style: 'color:#6b7280;' }, label),
+      m('span', { style: 'text-align:right;' }, value),
+    ]);
+  const role = h.role ? ROLE_LABELS[h.role] || h.role : null;
+  const status = h.status ? MEMBERSHIP_STATUS_LABELS[h.status] : null;
+  const source = h.source_type ? SOURCE_LABELS[h.source_type] : null;
+  return m('div.HooeyHouseCard', { style: 'border:1px solid #99d5db; border-radius:8px; padding:14px; background:#f0fbfc; font-size:16px;' }, [
+    m('div', { style: 'display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:baseline;' }, [
+      m('strong', { style: 'font-size:18px;' }, `${h.community}${h.building}${h.unit}${h.room_no}`),
+      h.layout_name ? m('span', { style: 'background:#0e7c86; color:#fff; border-radius:12px; padding:2px 10px; font-size:14px;' }, h.layout_name) : null,
+    ]),
+    total > 0
+      ? m('div', { style: 'margin:10px 0;' }, [
+          m('div', { style: 'color:#6b7280; font-size:14px;' }, '销售总价'),
+          m('div', { style: 'font-size:26px; font-weight:bold; color:#0b5560;' }, money(total)),
+          m('div', { style: 'color:#6b7280; font-size:14px;' }, `约 ${(total / 10000).toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 万元`),
+        ])
+      : null,
+    Number(h.unit_price) > 0 ? row('单价', money(h.unit_price) + '/㎡') : null,
+    h.forecast_area ? row('预测绘面积', h.forecast_area + '㎡') : null,
+    h.inner_area ? row('套内面积', h.inner_area + '㎡') : null,
+    h.shared_area ? row('分摊面积', h.shared_area + '㎡') : null,
+    h.remark ? row('房屋状态', h.remark) : null,
+    row('认证状态', (status ? status : '已认证') + (role ? ` · ${role}` : '') + (source ? ` · 认证来源：${source}` : '')),
+    h.certified_at ? row('认证时间', String(h.certified_at).slice(0, 10)) : null,
+    h.expires_at ? row('认证到期', String(h.expires_at).slice(0, 10)) : null,
+  ]);
+}
+
 // Flarum 2.1 app.confirm() returns a Promise<boolean>; fall back to
 // window.confirm on older cores.
 async function confirmAction(message: string): Promise<boolean> {
@@ -139,7 +178,7 @@ function emptyPlanForm(): any {
     commercial_amount: '',
     commercial_rate: '3.05',
     gjj_amount: '',
-    gjj_rate: '2.6',
+    gjj_rate: '2.85',
     term_months: '360',
     method: 'equal_installment',
     first_repayment_date: '',
@@ -197,7 +236,7 @@ class HouseLoanSection extends Component {
   detailLoading: boolean = false;
   showSchedule: boolean = false;
   earlyForm: any = { repay_date: '', amount: '', mode: 'reduce_payment' };
-  convForm: any = { convert_date: '', amount: '', gjj_rate: '2.6' };
+  convForm: any = { convert_date: '', amount: '', gjj_rate: '2.85' };
   rateForm: any = { part_key: 'commercial', effective_date: '', new_rate: '' };
   trialBusy: string | null = null;
   trialError: string | null = null;
@@ -229,6 +268,11 @@ class HouseLoanSection extends Component {
 
   openNewForm() {
     this.form = emptyPlanForm();
+    // Prefill the house total price from the certified house data so
+    // the down payment can be derived; still editable / clearable.
+    if (Number(this.house.sale_total_price) > 0) {
+      this.form.total_price = String(this.house.sale_total_price);
+    }
     this.editingId = null;
     this.formError = null;
     this.formOpen = true;
@@ -311,7 +355,7 @@ class HouseLoanSection extends Component {
     this.detailLoading = true;
     this.showSchedule = false;
     this.earlyForm = { repay_date: '', amount: '', mode: 'reduce_payment' };
-    this.convForm = { convert_date: '', amount: '', gjj_rate: '2.6' };
+    this.convForm = { convert_date: '', amount: '', gjj_rate: '2.85' };
     this.rateForm = { part_key: 'commercial', effective_date: '', new_rate: '' };
     this.trialError = null;
     (app as any)
@@ -491,11 +535,19 @@ class HouseLoanSection extends Component {
     if (!s) return null;
     const next = s.next;
     const days = next && next.date ? daysUntil(next.date) : null;
+    const totalPrice = Number(plan.total_price || 0);
+    const downPayment = totalPrice > 0 ? totalPrice - Number(plan.loan_total || 0) : 0;
     return m('div', { style: 'font-size:16px; line-height:1.7;' }, [
+      totalPrice > 0
+        ? m('div', `房屋总价 ${fmtMoney(totalPrice)} · 首付 ${fmtMoney(downPayment)}（${((downPayment / totalPrice) * 100).toFixed(2)}%） · 贷款 ${fmtMoney(plan.loan_total)}`)
+        : null,
       plan.method === 'equal_principal'
         ? m('div', `首月月供 ${fmtMoney(s.first_payment)}，月递减 ${fmtMoney(s.monthly_decline)}`)
         : m('div', `月供 ${fmtMoney(s.first_payment)}`),
-      m('div', `总利息 ${fmtMoney(s.total_interest)} · 还款总额 ${fmtMoney(s.total_payment)}`),
+      m('div', `总利息 ${fmtMoney(s.total_interest)} · 贷款还款总额 ${fmtMoney(s.total_payment)}`),
+      totalPrice > 0
+        ? m('div', `购房总支出（首付+贷款本息） ${fmtMoney(downPayment + Number(s.total_payment || 0))}`)
+        : null,
       m('div', `共 ${s.count} 期${s.end_date ? '，至 ' + s.end_date : ''}`),
       next
         ? m('div', { style: days !== null && days <= 7 ? 'color:#dc2626; font-weight:bold;' : '' }, [
@@ -514,7 +566,7 @@ class HouseLoanSection extends Component {
     const sched = s.schedule;
     return m('div.HooeyLoan-detail', { style: 'border:1px solid #e5e7eb; border-radius:8px; padding:12px; margin-top:10px;' }, [
       m('h4', { style: 'font-size:16px; margin:0 0 10px;' }, '方案详情'),
-      this.viewSummary({ method: plan.method, summary: { ...s, next: s.next } }),
+      this.viewSummary({ method: plan.method, total_price: plan.total_price, loan_total: plan.loan_total, summary: { ...s, next: s.next } }),
       d.base
         ? m('p', { style: 'font-size:16px; margin:8px 0 0;' }, `相比原计划：省利息 ${fmtMoney(d.base.total_interest - s.total_interest)}（原总利息 ${fmtMoney(d.base.total_interest)}）`)
         : null,
@@ -932,14 +984,18 @@ class MyHousesPage extends Component {
     }
 
     if (this.error) {
-      return m('div.container', m('div.HooeyMyHouses', { style: CARD_STYLE }, [m('h2', '我的房屋'), m('p', this.error)]));
+      return m('div.container', m('div.HooeyMyHouses', { style: CARD_STYLE }, [
+        m('h2', '我的房屋'),
+        m('p', { style: 'font-size:16px; line-height:1.8;' }, this.error + '登录并完成房屋认证后，这里会显示你房屋的完整信息（户型、面积、单价、销售总价）和你的贷款方案；这些信息仅你本人可见。'),
+      ]));
     }
 
     if (!this.houses.length) {
       return m('div.container', m('div.HooeyMyHouses', { style: CARD_STYLE }, [
         m('h2', '我的房屋'),
         m(LinkButton, { href: (app as any).route('hooey.mortgage') }, '房贷计算 →'),
-        m('p', '暂无已认证房屋。'),
+        m('p', { style: 'font-size:16px; line-height:1.8;' },
+          '你还没有已认证房屋。用业主邀请码注册（或在下方提交认证纠错）完成认证后，这里会显示你房屋的完整信息：栋·单元·房号、户型、预测绘/套内/分摊面积、单价与销售总价，并可保存自己的贷款方案、试算提前还款。完整房屋信息仅你本人可见，其他住户和游客看不到你的总价与面积。'),
         m(CorrectionSection, { houses: this.houses }),
       ]));
     }
@@ -951,7 +1007,7 @@ class MyHousesPage extends Component {
         'div.HooeyMyHouses-list',
         this.houses.map((h: any) =>
           m('div.HooeyMyHouses-house', { key: h.id, style: 'margin-bottom:24px;' }, [
-            m('p', { style: 'font-size:16px; font-weight:bold;' }, houseLine(h)),
+            houseInfoCard(h),
             !h.status || h.status === 'active'
               ? m(HouseLoanSection, { house: h, feed: this.feed })
               : null,

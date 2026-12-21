@@ -52,6 +52,17 @@ class MyResidencesController implements RequestHandlerInterface
                 'forecast_area' => $r->forecast_area,
                 'inner_area' => $r->inner_area,
                 'shared_area' => $r->shared_area,
+                // Own certified house only (actor-scoped above): sale
+                // price so /my-houses can show the total amount and
+                // /mortgage can prefill it. Never another user's house.
+                'unit_price' => $r->unit_price,
+                'sale_total_price' => $r->sale_total_price,
+                // Imported house status (e.g. 可认证) and when this
+                // membership was certified; own house only, as above.
+                'remark' => $r->remark,
+                'certified_at' => $membership->approved_at
+                    ? $membership->approved_at->toDateTimeString()
+                    : ($membership->created_at ? $membership->created_at->toDateTimeString() : null),
                 'source_type' => $sourceType,
                 'role' => $membership->role,
                 'status' => $membership->status,
