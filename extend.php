@@ -1,8 +1,10 @@
 <?php
 
+use Flarum\Api\Context;
 use Flarum\Api\Resource\UserResource;
 use Flarum\Api\Schema;
 use Flarum\Extend;
+use Flarum\User\User;
 use Flarum\User\Event\Registered;
 use Flarum\User\Event\Saving;
 use Hooey\Residences\Api\Controllers\Admin\AdminInviteGenerateController;
@@ -18,6 +20,7 @@ use Hooey\Residences\Api\Controllers\ResidenceCorrectionsController;
 use Hooey\Residences\Api\Controllers\SearchResidencesController;
 use Hooey\Residences\Console\GenerateInvitesCommand;
 use Hooey\Residences\Console\ImportHousesCommand;
+use Hooey\Residences\DisplayNameLabel;
 use Hooey\Residences\GroupResolver;
 use Hooey\Residences\Listeners\FulfillInviteOnRegistered;
 use Hooey\Residences\Listeners\ValidateInviteOnSaving;
@@ -92,13 +95,34 @@ return [
                     ->writable(function () { return true; })
                     ->visible(function () { return false; })
                     ->set(function () {}),
-                // Boolean only, never a house number: safe as a
-                // public "verified resident" badge.
+                // Certification status is for logged-in viewers only:
+                // guests see nickname/username alone, with no room
+                // number and no verified/unverified marker in the API.
                 Schema\Boolean::make('is_verified_resident')
-                    ->description('True when the user holds at least one active residence certification.')
-                    ->get(function (\Flarum\User\User $user) {
+                    ->description('True when the user holds at least one active residence certification. Logged-in viewers only.')
+                    ->visible(function (User $user, Context $context) {
+                        return !$context->getActor()->isGuest();
+                    })
+                    ->get(function (User $user) {
                         return VerifiedResident::isVerified((int) $user->id);
                     }),
             ];
+        })
+        // Display names depend on the viewer (user instruction
+        // 2026-12-21): guests see nickname/username only; logged-in
+        // viewers see "41栋四单元401 · 张三" for certified residents
+        // and "张三 · 未认证" for users without a certified house.
+        // Username/slug are untouched, so profile links and
+        // @mentions keep working.
+        ->field('displayName', function ($field) {
+            return $field->get(function (User $user, Context $context) {
+                $name = $user->display_name;
+                if ($context->getActor()->isGuest()) {
+                    return $name;
+                }
+                $label = DisplayNameLabel::forUser((int) $user->id);
+
+                return $label !== null ? $label.' · '.$name : $name.' · 未认证';
+            });
         }),
 ];
