@@ -3,16 +3,19 @@
 namespace Hooey\Residences\Api\Controllers\Admin;
 
 use Carbon\Carbon;
+use Hooey\Residences\Audit;
 use Hooey\Residences\InviteCode;
-use Illuminate\Support\Str;
+use Hooey\Residences\Residence;
 use Laminas\Diactoros\Response\JsonResponse;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
 /**
- * Admin invite-code generation (same code format as the console command:
- * 12 uppercase alphanumerics, unique-checked).
+ * Admin invite generation. Owner/resident codes MUST be bound to a
+ * residence (residence_id); merchant/official codes may optionally be
+ * bound. Plaintext codes are returned exactly once, here; only their
+ * hashes are stored.
  */
 class AdminInviteGenerateController implements RequestHandlerInterface
 {
@@ -20,63 +23,74 @@ class AdminInviteGenerateController implements RequestHandlerInterface
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        $this->assertAdmin($request);
-
+        $actor = $this->assertAdmin($request);
         $input = $this->body($request);
         $type = (string) ($input['type'] ?? '');
         $count = (int) ($input['count'] ?? 0);
         $maxUses = (int) ($input['max_uses'] ?? 1);
         $expiresDays = $input['expires_days'] ?? null;
+        $residenceId = isset($input['residence_id']) && (int) $input['residence_id'] > 0
+            ? (int) $input['residence_id'] : null;
+        $batchLabel = trim((string) ($input['batch_label'] ?? ''));
 
         if (! in_array($type, InviteCode::TYPES, true)) {
-            return new JsonResponse(['errors' => [['detail' => '邀请码类型无效。']]], 422);
+            return $this->error('邀请码类型无效。');
         }
-
         if ($count < 1 || $count > 100) {
-            return new JsonResponse(['errors' => [['detail' => '生成数量须在 1-100 之间。']]], 422);
+            return $this->error('生成数量须在 1-100 之间。');
+        }
+        if ($maxUses < 1 || $maxUses > 100) {
+            return $this->error('可用次数须在 1-100 之间。');
+        }
+        if (mb_strlen($batchLabel) > 100) {
+            return $this->error('批次标签不能超过 100 字。');
         }
 
-        if ($maxUses < 1) {
-            return new JsonResponse(['errors' => [['detail' => '可用次数须大于 0。']]], 422);
+        $residence = null;
+        if (in_array($type, ['owner', 'resident'], true) && $residenceId === null) {
+            return $this->error('业主/住户邀请码必须绑定房屋，请先搜索并选择房屋。');
+        }
+        if ($residenceId !== null) {
+            $residence = Residence::find($residenceId);
+            if (! $residence) {
+                return $this->error('绑定的房屋不存在。');
+            }
         }
 
         $expiresAt = null;
-
         if ($expiresDays !== null && $expiresDays !== '') {
             if (! is_numeric($expiresDays) || (int) $expiresDays < 1) {
-                return new JsonResponse(['errors' => [['detail' => '有效天数须为正整数。']]], 422);
+                return $this->error('有效天数须为正整数。');
             }
-
             $expiresAt = Carbon::now()->addDays((int) $expiresDays);
         }
 
-        $created = [];
-
+        $data = [];
         for ($i = 0; $i < $count; $i++) {
-            do {
-                $code = strtoupper(Str::random(12));
-            } while (InviteCode::where('code', $code)->exists());
-
-            $created[] = InviteCode::create([
-                'code' => $code,
+            [$code, $plaintext] = InviteCode::generate([
                 'type' => $type,
                 'max_uses' => $maxUses,
-                'used_count' => 0,
                 'expires_at' => $expiresAt,
+                'assigned_residence_id' => $residenceId,
+                'created_by' => (int) $actor->id,
+                'batch_label' => $batchLabel !== '' ? $batchLabel : null,
             ]);
-        }
 
-        $data = [];
+            Audit::log((int) $actor->id, 'invite_generate', null, $residenceId,
+                (int) $code->id, ['type' => $type, 'batch_label' => $batchLabel ?: null]);
 
-        foreach ($created as $code) {
             $data[] = [
-                'id' => $code->id,
-                'code' => $code->code,
+                'id' => (int) $code->id,
+                // Plaintext: shown once at generation, never stored.
+                'code' => $plaintext,
+                'code_hint' => $code->maskedCode(),
                 'type' => $code->type,
-                'max_uses' => $code->max_uses,
+                'max_uses' => (int) $code->max_uses,
                 'used_count' => 0,
                 'expires_at' => $expiresAt ? $expiresAt->toDateTimeString() : null,
                 'status' => 'unused',
+                'assigned_residence' => $residence ? $residence->toApiArray() : null,
+                'batch_label' => $code->batch_label,
             ];
         }
 

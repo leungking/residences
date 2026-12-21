@@ -1,0 +1,12 @@
+leungking-residences:
+  title: 房屋与邀请码
+  settings:
+    group_resident: 认证住户组
+    group_merchant: 商家组
+    group_official: 公务/物业组
+    max_members_per_house: 每户认证人数上限（0 为不限）
+    allow_unbound_invites: 允许未绑定房屋的旧邀请码注册选房
+  forum:
+    my_houses: 我的房屋
+    verified_badge: 已认证
+    correction: 认证纠错

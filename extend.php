@@ -9,12 +9,16 @@ use Hooey\Residences\Api\Controllers\Admin\AdminInviteGenerateController;
 use Hooey\Residences\Api\Controllers\Admin\AdminInviteRevokeController;
 use Hooey\Residences\Api\Controllers\Admin\AdminInvitesController;
 use Hooey\Residences\Api\Controllers\Admin\AdminResidenceBindController;
+use Hooey\Residences\Api\Controllers\Admin\AdminResidenceCorrectionsController;
 use Hooey\Residences\Api\Controllers\Admin\AdminResidencesController;
+use Hooey\Residences\Api\Controllers\Admin\AdminSelfCheckController;
 use Hooey\Residences\Api\Controllers\Admin\AdminSettingsController;
 use Hooey\Residences\Api\Controllers\MyResidencesController;
+use Hooey\Residences\Api\Controllers\ResidenceCorrectionsController;
 use Hooey\Residences\Api\Controllers\SearchResidencesController;
 use Hooey\Residences\Console\GenerateInvitesCommand;
 use Hooey\Residences\Console\ImportHousesCommand;
+use Hooey\Residences\GroupResolver;
 use Hooey\Residences\Listeners\FulfillInviteOnRegistered;
 use Hooey\Residences\Listeners\ValidateInviteOnSaving;
 use Hooey\Residences\VerifiedResident;
@@ -27,18 +31,40 @@ return [
     (new Extend\Frontend('admin'))
         ->js(__DIR__.'/js/dist/admin.js'),
 
+    (new Extend\Locales(__DIR__.'/locale')),
+
+    (new Extend\Settings())
+        ->default('hooey-residences.group_resident', '')
+        ->default('hooey-residences.group_merchant', '')
+        ->default('hooey-residences.group_official', '')
+        ->default('hooey-residences.max_members_per_house', 4)
+        ->default('hooey-residences.allow_unbound_invites', 0)
+        // Resolved resident group id for the forum badge dedupe, so
+        // JS never hardcodes a site group id. Falls back to the group
+        // named 认证住户 when the setting is unset/unsafe/missing.
+        ->serializeToForum(
+            'hooeyResidencesResidentGroupId',
+            'hooey-residences.group_resident',
+            fn ($value) => GroupResolver::resolveResidentIdFromSettingValue($value)
+        ),
+
     (new Extend\Routes('api'))
         ->get('/hooey/my-residences', 'hooey.my-residences', MyResidencesController::class)
         ->get('/hooey/residences/search', 'hooey.residences.search', SearchResidencesController::class)
+        ->post('/hooey/residence-corrections', 'hooey.residence-corrections.store', ResidenceCorrectionsController::class)
+        ->get('/hooey/my-residence-corrections', 'hooey.my-residence-corrections', ResidenceCorrectionsController::class)
         ->get('/hooey/admin/residences', 'hooey.admin.residences', AdminResidencesController::class)
         ->post('/hooey/admin/residences', 'hooey.admin.residences.store', AdminResidencesController::class)
         ->patch('/hooey/admin/residences/{id}', 'hooey.admin.residences.update', AdminResidencesController::class)
         ->delete('/hooey/admin/residences/{id}', 'hooey.admin.residences.delete', AdminResidencesController::class)
         ->post('/hooey/admin/residences/{id}/bind', 'hooey.admin.residences.bind', AdminResidenceBindController::class)
         ->delete('/hooey/admin/residences/{id}/bind/{userId}', 'hooey.admin.residences.unbind', AdminResidenceBindController::class)
+        ->get('/hooey/admin/residences/self-check', 'hooey.admin.residences.self-check', AdminSelfCheckController::class)
         ->get('/hooey/admin/invites', 'hooey.admin.invites', AdminInvitesController::class)
         ->post('/hooey/admin/invites', 'hooey.admin.invites.generate', AdminInviteGenerateController::class)
         ->post('/hooey/admin/invites/{id}/revoke', 'hooey.admin.invites.revoke', AdminInviteRevokeController::class)
+        ->get('/hooey/admin/residence-corrections', 'hooey.admin.residence-corrections', AdminResidenceCorrectionsController::class)
+        ->post('/hooey/admin/residence-corrections/{id}/{action:approve|reject}', 'hooey.admin.residence-corrections.review', AdminResidenceCorrectionsController::class)
         ->get('/hooey/admin/settings', 'hooey.admin.settings', AdminSettingsController::class)
         ->patch('/hooey/admin/settings', 'hooey.admin.settings.update', AdminSettingsController::class),
 
@@ -50,27 +76,28 @@ return [
         ->listen(Saving::class, ValidateInviteOnSaving::class)
         ->listen(Registered::class, FulfillInviteOnRegistered::class),
 
-    // Declare the registration-only attributes so the API accepts them.
-    // They are input-only (never serialized) and never written to the
-    // users table; the Saving listener reads them from the raw request.
+    // Registration-only attributes: input-only, never serialized,
+    // never written to the users table; the Saving listener reads
+    // them from the raw request data.
     (new Extend\ApiResource(UserResource::class))
         ->fields(function () {
             return [
                 Schema\Str::make('invite_code')
+                    ->description('Invite code required for self-registration (write-only).')
                     ->writable(function () { return true; })
                     ->visible(function () { return false; })
                     ->set(function () {}),
                 Schema\Integer::make('residence_id')
+                    ->description('Residence being certified; must match the invite code\'s bound residence (write-only).')
                     ->writable(function () { return true; })
                     ->visible(function () { return false; })
                     ->set(function () {}),
-                // Read-only certification flag: true when the user holds
-                // at least one residence membership. Boolean only, never
-                // a house number, so it is safe to show publicly as a
-                // "verified resident" badge.
+                // Boolean only, never a house number: safe as a
+                // public "verified resident" badge.
                 Schema\Boolean::make('is_verified_resident')
+                    ->description('True when the user holds at least one active residence certification.')
                     ->get(function (\Flarum\User\User $user) {
-                        return VerifiedResident::isVerified($user->id);
+                        return VerifiedResident::isVerified((int) $user->id);
                     }),
             ];
         }),

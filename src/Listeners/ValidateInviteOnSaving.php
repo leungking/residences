@@ -5,22 +5,33 @@ namespace Hooey\Residences\Listeners;
 use Flarum\Foundation\ValidationException;
 use Flarum\User\Event\Saving;
 use Flarum\User\Guest;
+use Hooey\Residences\GroupResolver;
 use Hooey\Residences\InviteCode;
+use Hooey\Residences\InviteLogic;
 use Hooey\Residences\Residence;
+use Hooey\Residences\ResidenceMembership;
 
 /**
- * Backend-enforced invite validation for self-registration.
+ * Early invite validation for self-registration. This is a UX check
+ * only; FulfillInviteOnRegistered re-validates atomically and is
+ * authoritative under concurrency.
  *
- * Runs on every user save, but only enforces when a guest creates a new
- * user (i.e. self-registration). Admin-created users and provider
- * (OAuth token) registrations bypass it. Validated data is stashed
- * in-memory keyed by object id so FulfillInviteOnRegistered can apply
- * the side effects after the user exists; the stash dies with the request.
+ * Rules:
+ *  - code looked up by SHA-256 hash (plaintext never stored);
+ *  - bound code: certifies its assigned residence; a conflicting
+ *    residence_id in the request is rejected;
+ *  - unbound legacy owner/resident code: rejected unless the admin
+ *    enabled hooey-residences.allow_unbound_invites (default off);
+ *  - per-house member cap pre-checked here, enforced again at fulfill.
  */
 class ValidateInviteOnSaving
 {
-    /** @var array<int, array{code: InviteCode, residence_id: int|null}> */
+    /** @var array<int, array{invite_id: int, residence_id: int|null}> */
     public static array $pending = [];
+
+    public function __construct(protected GroupResolver $groups)
+    {
+    }
 
     public function handle(Saving $event): void
     {
@@ -46,7 +57,7 @@ class ValidateInviteOnSaving
             throw new ValidationException(['invite_code' => '注册需要提供邀请码。']);
         }
 
-        $invite = InviteCode::where('code', $code)->first();
+        $invite = InviteCode::findByPlaintext($code);
 
         if (! $invite) {
             throw new ValidationException(['invite_code' => '邀请码无效。']);
@@ -64,18 +75,42 @@ class ValidateInviteOnSaving
             throw new ValidationException(['invite_code' => '邀请码已用完。']);
         }
 
-        $residenceId = null;
+        $requested = isset($attrs['residence_id']) && (int) $attrs['residence_id'] > 0
+            ? (int) $attrs['residence_id'] : null;
 
-        if ($invite->requiresResidence()) {
-            $residenceId = (int) ($attrs['residence_id'] ?? 0);
+        $resolved = InviteLogic::resolveResidence(
+            $invite->assigned_residence_id ? (int) $invite->assigned_residence_id : null,
+            $requested,
+            $invite->requiresResidence(),
+            $this->groups->allowUnboundInvites()
+        );
 
-            if ($residenceId <= 0 || ! Residence::where('id', $residenceId)->exists()) {
-                throw new ValidationException(['residence_id' => '住户类邀请码必须提供有效房屋。']);
+        if (! $resolved['ok']) {
+            throw new ValidationException([
+                ($invite->assigned_residence_id ? 'residence_id' : 'invite_code')
+                    => $resolved['error'],
+            ]);
+        }
+
+        $residenceId = $resolved['residence_id'];
+
+        if ($residenceId !== null) {
+            if (! Residence::where('id', $residenceId)->exists()) {
+                throw new ValidationException(['residence_id' => '房屋不存在，请重新选择。']);
+            }
+
+            $cap = $this->groups->maxMembersPerHouse();
+            if (InviteLogic::capReached(
+                ResidenceMembership::activeCountForHouse($residenceId), $cap
+            )) {
+                throw new ValidationException([
+                    'residence_id' => '该房屋已达到认证人数上限（'.$cap.' 人），请联系管理员处理。',
+                ]);
             }
         }
 
         self::$pending[spl_object_id($user)] = [
-            'code' => $invite,
+            'invite_id' => (int) $invite->id,
             'residence_id' => $residenceId,
         ];
     }

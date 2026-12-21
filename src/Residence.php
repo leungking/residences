@@ -28,4 +28,21 @@ class Residence extends AbstractModel
     {
         return $this->hasMany(ResidenceMembership::class, 'residence_id');
     }
+
+    public function label(): string
+    {
+        return $this->community.$this->building.$this->unit.$this->room_no;
+    }
+
+    public function toApiArray(): array
+    {
+        return [
+            'id' => (int) $this->id,
+            'community' => $this->community,
+            'building' => $this->building,
+            'unit' => $this->unit,
+            'room_no' => $this->room_no,
+            'label' => $this->label(),
+        ];
+    }
 }

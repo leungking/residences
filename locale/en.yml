@@ -1,0 +1,12 @@
+leungking-residences:
+  title: Residences & Invite Codes
+  settings:
+    group_resident: Verified resident group
+    group_merchant: Merchant group
+    group_official: Official/property group
+    max_members_per_house: Max certified members per house (0 = unlimited)
+    allow_unbound_invites: Allow legacy unbound invite codes to pick a house at registration
+  forum:
+    my_houses: My houses
+    verified_badge: Verified
+    correction: Certification correction

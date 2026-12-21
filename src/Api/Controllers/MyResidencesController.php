@@ -30,25 +30,20 @@ class MyResidencesController implements RequestHandlerInterface
 
         foreach ($memberships as $membership) {
             $r = $membership->residence;
-
             if (! $r) {
                 continue;
             }
 
-            // Certification source: the invite code type of the latest
-            // redemption for this user + house, or null when the house
-            // was bound by an admin (no redemption record).
             $sourceType = null;
             $redemption = InviteRedemption::where('user_id', $actor->id)
                 ->where('residence_id', $r->id)
                 ->orderBy('id', 'desc')->first();
-
             if ($redemption && $redemption->code) {
                 $sourceType = $redemption->code->type;
             }
 
             $data[] = [
-                'id' => $r->id,
+                'id' => (int) $r->id,
                 'community' => $r->community,
                 'building' => $r->building,
                 'unit' => $r->unit,
@@ -58,6 +53,10 @@ class MyResidencesController implements RequestHandlerInterface
                 'inner_area' => $r->inner_area,
                 'shared_area' => $r->shared_area,
                 'source_type' => $sourceType,
+                'role' => $membership->role,
+                'status' => $membership->status,
+                'expires_at' => $membership->expires_at
+                    ? $membership->expires_at->toDateTimeString() : null,
             ];
         }
 

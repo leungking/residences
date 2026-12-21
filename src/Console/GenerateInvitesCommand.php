@@ -3,15 +3,27 @@
 namespace Hooey\Residences\Console;
 
 use Carbon\Carbon;
+use Hooey\Residences\Audit;
 use Hooey\Residences\InviteCode;
+use Hooey\Residences\Residence;
 use Illuminate\Console\Command;
-use Illuminate\Support\Str;
 
+/**
+ * Generate invite codes from the CLI. Owner/resident codes require
+ * --residence=<id> (bound to that house). Plaintext is printed once;
+ * only hashes are stored.
+ */
 class GenerateInvitesCommand extends Command
 {
-    protected $signature = 'hooey:invite-generate {--type=resident : owner|resident|merchant|official} {--count=10 : how many codes to generate} {--max-uses=1 : max redemptions per code} {--expires= : days from now until expiry, empty = never expires}';
+    protected $signature = 'hooey:invite-generate
+        {--type=resident : owner|resident|merchant|official}
+        {--count=10 : how many codes to generate}
+        {--max-uses=1 : max redemptions per code}
+        {--expires= : days from now until expiry, empty = never expires}
+        {--residence= : residence id to bind the codes to (required for owner/resident)}
+        {--batch= : batch label recorded on the codes}';
 
-    protected $description = 'Generate invite codes and print them (admin UI intentionally omitted)';
+    protected $description = 'Generate invite codes (owner/resident codes must be bound to a residence)';
 
     public function handle(): int
     {
@@ -22,45 +34,53 @@ class GenerateInvitesCommand extends Command
             return 1;
         }
 
+        $residenceId = $this->option('residence');
+        $residenceId = $residenceId !== null && $residenceId !== ''
+            ? (int) $residenceId : null;
+        $residence = null;
+
+        if (in_array($type, ['owner', 'resident'], true) && $residenceId === null) {
+            $this->error('owner/resident codes must be bound: pass --residence=<id>.');
+            return 1;
+        }
+        if ($residenceId !== null) {
+            $residence = Residence::find($residenceId);
+            if (! $residence) {
+                $this->error("Residence $residenceId not found.");
+                return 1;
+            }
+        }
+
         $count = max(1, min(1000, (int) $this->option('count')));
         $maxUses = max(1, (int) $this->option('max-uses'));
+        $batch = trim((string) ($this->option('batch') ?? ''));
 
         $expiresOpt = $this->option('expires');
         $expiresAt = null;
-
         if ($expiresOpt !== null && $expiresOpt !== '') {
             $expiresAt = Carbon::now()->addDays((int) $expiresOpt);
         }
 
-        $codes = [];
-
         for ($i = 0; $i < $count; $i++) {
-            $code = $this->uniqueCode();
-            InviteCode::create([
-                'code' => $code,
+            [$code, $plaintext] = InviteCode::generate([
                 'type' => $type,
                 'max_uses' => $maxUses,
-                'used_count' => 0,
                 'expires_at' => $expiresAt,
+                'assigned_residence_id' => $residenceId,
+                'created_by' => null,
+                'batch_label' => $batch !== '' ? $batch : null,
             ]);
-            $codes[] = $code;
+            Audit::log(null, 'invite_generate', null, $residenceId,
+                (int) $code->id, ['type' => $type, 'via' => 'console',
+                    'batch_label' => $batch ?: null]);
+            $this->line($plaintext);
         }
 
-        foreach ($codes as $code) {
-            $this->line($code);
-        }
-
-        $this->info("generated: $count (type=$type, max_uses=$maxUses".($expiresAt ? ', expires_at='.$expiresAt->toDateTimeString() : ', never expires').')');
+        $this->info("generated: $count (type=$type, max_uses=$maxUses"
+            .($residence ? ', residence='.$residence->label().' (#'.$residence->id.')' : '')
+            .($expiresAt ? ', expires_at='.$expiresAt->toDateTimeString() : ', never expires')
+            .') — plaintext shown once, only hashes are stored.');
 
         return 0;
-    }
-
-    private function uniqueCode(): string
-    {
-        do {
-            $code = strtoupper(Str::random(12));
-        } while (InviteCode::where('code', $code)->exists());
-
-        return $code;
     }
 }

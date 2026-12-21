@@ -10,10 +10,34 @@ const TYPE_LABELS: Record<string, string> = {
 };
 const STATUS_LABELS: Record<string, string> = {
   unused: '未用',
-  used: '已用',
+  partial: '部分已用',
+  used: '已用完',
   expired: '过期',
   revoked: '已作废',
 };
+const CORRECTION_STATUS_LABELS: Record<string, string> = {
+  pending: '待审核',
+  approved: '已通过',
+  rejected: '已驳回',
+};
+
+// Flarum 2.1 app.confirm() returns a Promise<boolean>; fall back to
+// window.confirm on older cores.
+async function confirmAction(message: string): Promise<boolean> {
+  const a: any = app as any;
+  if (a && typeof a.confirm === 'function') {
+    try {
+      return !!(await a.confirm(message));
+    } catch (e) {
+      return false;
+    }
+  }
+  return window.confirm(message);
+}
+
+function errDetail(err: any, fallback: string): string {
+  return (err && err.response && err.response.errors && err.response.errors[0] && err.response.errors[0].detail) || fallback;
+}
 const REASON_LABELS: Record<string, string> = {
   grant: '授权',
   'policy-allow': '规则允许',
@@ -114,6 +138,7 @@ class ResidencesAdminPage extends ExtensionPage {
   bindHouseId: number | null = null;
   bindUsername: string = '';
   bindResults: any[] = [];
+  bindOverrideCap: boolean = false;
 
   invites: any[] = [];
   invitesMeta: any = null;
@@ -127,6 +152,19 @@ class ResidencesAdminPage extends ExtensionPage {
   genCount: number = 10;
   genMaxUses: number = 1;
   genDays: string = '';
+  genBatch: string = '';
+  genHouseQuery: string = '';
+  genHouseResults: any[] = [];
+  genHouse: any = null;
+  genHouseTimer: any = null;
+  generatedCodes: any[] = [];
+
+  corrections: any[] = [];
+  correctionsMeta: any = null;
+  correctionsStatus: string = 'pending';
+  correctionsLoading: boolean = false;
+  correctionsError: string | null = null;
+  correctionOverride: boolean = false;
 
   groups: any[] = [];
   settings: any = null;
@@ -199,8 +237,8 @@ class ResidencesAdminPage extends ExtensionPage {
     );
   }
 
-  deleteHouse(id: number) {
-    if (!window.confirm('确定删除这套房屋吗？（已有认证人的房屋无法删除，需先解绑。）')) return;
+  async deleteHouse(id: number) {
+    if (!(await confirmAction('确定删除这套房屋吗？（已有认证/邀请/纠错记录的房屋无法删除。）'))) return;
     req('DELETE', '/api/hooey/admin/residences/' + id).then(
       () => this.loadHouses(),
       (err: any) => {
@@ -232,22 +270,26 @@ class ResidencesAdminPage extends ExtensionPage {
   }
 
   bindUser(houseId: number, userId: number) {
-    req('POST', '/api/hooey/admin/residences/' + houseId + '/bind', { user_id: userId }).then(
+    req('POST', '/api/hooey/admin/residences/' + houseId + '/bind', {
+      user_id: userId,
+      override_cap: this.bindOverrideCap,
+    }).then(
       () => {
         this.bindHouseId = null;
         this.bindUsername = '';
         this.bindResults = [];
+        this.bindOverrideCap = false;
         this.loadHouses();
       },
-      () => {
-        this.housesError = '绑定失败。';
+      (err: any) => {
+        this.housesError = errDetail(err, '绑定失败。');
         m.redraw();
       }
     );
   }
 
-  unbindUser(houseId: number, userId: number, username: string) {
-    if (!window.confirm(`确定解绑 ${username} 与这套房的认证吗？（同时会撤销对应的邀请码兑换记录。）`)) return;
+  async unbindUser(houseId: number, userId: number, username: string) {
+    if (!(await confirmAction(`确定解绑 ${username} 与这套房的认证吗？（邀请码兑换记录会保留，邀请码次数不会恢复。）`))) return;
     req('DELETE', '/api/hooey/admin/residences/' + houseId + '/bind/' + userId).then(
       () => this.loadHouses(),
       () => {
@@ -294,6 +336,14 @@ class ResidencesAdminPage extends ExtensionPage {
                 m('button.Button', { style: noWrapBtn, onclick: () => { this.bindHouseId = null; } }, '取消'),
               ]),
             ]),
+            m('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '8px' } }, [
+              m('input', {
+                type: 'checkbox',
+                checked: this.bindOverrideCap,
+                onchange: (e: any) => { this.bindOverrideCap = !!e.target.checked; },
+              }),
+              '超过每户人数上限也绑定（管理员覆盖）',
+            ]),
             this.bindResults.map((u: any) =>
               m('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginBottom: '4px' } }, [
                 m('span', u.username),
@@ -334,7 +384,7 @@ class ResidencesAdminPage extends ExtensionPage {
                 ? '未认证'
                 : m('div', (h.certified_users || []).map((u: any) =>
                     m('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginBottom: '4px' } }, [
-                      m('span', u.username),
+                      m('span', u.username + (u.role && u.role !== 'owner' ? `（${u.role === 'family' ? '家属' : '租户'}）` : '')),
                       m('button.Button', { style: noWrapBtn, onclick: () => this.unbindUser(h.id, u.id, u.username) }, '解绑'),
                     ])
                   ))),
@@ -381,30 +431,63 @@ class ResidencesAdminPage extends ExtensionPage {
     );
   }
 
+  searchGenHouses(q: string) {
+    this.genHouseQuery = q;
+    this.genHouse = null;
+    if (this.genHouseTimer) clearTimeout(this.genHouseTimer);
+    if (q.trim().length < 2) {
+      this.genHouseResults = [];
+      return;
+    }
+    this.genHouseTimer = setTimeout(() => {
+      req('GET', '/api/hooey/residences/search?q=' + encodeURIComponent(q.trim())).then(
+        (res: any) => {
+          this.genHouseResults = res.data || [];
+          m.redraw();
+        },
+        () => {
+          this.genHouseResults = [];
+          m.redraw();
+        }
+      );
+    }, 300);
+  }
+
   generateInvites() {
     if (this.invitesGenerating) return;
+    if ((this.genType === 'owner' || this.genType === 'resident') && !this.genHouse) {
+      this.invitesError = '业主/住户邀请码必须绑定房屋，请先搜索并选择房屋。';
+      return;
+    }
     this.invitesGenerating = true;
+    this.invitesError = null;
     req('POST', '/api/hooey/admin/invites', {
       type: this.genType,
       count: this.genCount,
       max_uses: this.genMaxUses,
       expires_days: this.genDays === '' ? null : parseInt(this.genDays, 10),
+      residence_id: this.genHouse ? this.genHouse.id : null,
+      batch_label: this.genBatch.trim() || null,
     }).then(
-      () => {
+      (res: any) => {
         this.invitesGenerating = false;
+        // Plaintext codes are returned once; keep them visible until
+        // the admin dismisses the panel.
+        this.generatedCodes = res.data || [];
         this.invitesPage = 1;
         this.loadInvites();
+        m.redraw();
       },
       (err: any) => {
         this.invitesGenerating = false;
-        this.invitesError = (err && err.response && err.response.errors && err.response.errors[0] && err.response.errors[0].detail) || '生成失败。';
+        this.invitesError = errDetail(err, '生成失败。');
         m.redraw();
       }
     );
   }
 
-  revokeInvite(id: number, code: string) {
-    if (!window.confirm(`确定作废邀请码 ${code} 吗？作废后无法恢复。`)) return;
+  async revokeInvite(id: number, code: string) {
+    if (!(await confirmAction(`确定作废邀请码 ${code} 的剩余次数吗？作废后无法恢复，已兑换记录不受影响。`))) return;
     req('POST', '/api/hooey/admin/invites/' + id + '/revoke', {}).then(
       () => this.loadInvites(),
       (err: any) => {
@@ -424,12 +507,13 @@ class ResidencesAdminPage extends ExtensionPage {
             m('strong', '统计'),
             m('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '6px' } },
               Object.keys(TYPE_LABELS).map((t) => {
-                const s = stats[t] || { unused: 0, used: 0, expired: 0, revoked: 0 };
+                const s = stats[t] || { unused: 0, partial: 0, used: 0, expired: 0, revoked: 0 };
                 return m('div', { style: { ...cardStyle, marginBottom: '0', flex: '1 1 160px' } }, [
                   m('div', { style: { fontWeight: 'bold', marginBottom: '4px' } }, TYPE_LABELS[t]),
                   m('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } }, [
                     m('span', { style: noWrapBtn }, `未用 ${s.unused}`),
-                    m('span', { style: noWrapBtn }, `已用 ${s.used}`),
+                    m('span', { style: noWrapBtn }, `部分已用 ${s.partial || 0}`),
+                    m('span', { style: noWrapBtn }, `已用完 ${s.used}`),
                     m('span', { style: noWrapBtn }, `过期 ${s.expired}`),
                     m('span', { style: noWrapBtn }, `已作废 ${s.revoked}`),
                   ]),
@@ -445,11 +529,55 @@ class ResidencesAdminPage extends ExtensionPage {
           m('select.FormControl', { style: SELECT_STYLE, value: this.genType, onchange: (e: any) => { this.genType = e.target.value; } },
             Object.keys(TYPE_LABELS).map((t) => m('option', { value: t, style: OPTION_STYLE }, TYPE_LABELS[t]))),
         ]),
+        m('div.Form-group', [
+          m('label', { style: { display: 'block', marginBottom: '4px' } },
+            (this.genType === 'owner' || this.genType === 'resident')
+              ? '绑定房屋（必填，搜索选择）'
+              : '绑定房屋（可选，搜索选择）'),
+          m('input.FormControl', {
+            type: 'text',
+            style: { width: '100%', boxSizing: 'border-box' },
+            value: this.genHouseQuery,
+            placeholder: '搜索小区/楼栋/房号，如 41栋、1002',
+            oninput: (e: any) => this.searchGenHouses(e.target.value),
+          }),
+          this.genHouse
+            ? m('div', { style: { marginTop: '4px' } }, '已选：' + (this.genHouse.label || `${this.genHouse.community}${this.genHouse.building}${this.genHouse.unit}${this.genHouse.room_no}`))
+            : null,
+          this.genHouseResults.length
+            ? m('ul', { style: 'list-style:none; padding:0; margin:4px 0 0; border:1px solid #ddd; max-height:200px; overflow:auto;' },
+                this.genHouseResults.map((h: any) =>
+                  m('li', {
+                    style: 'padding:6px 8px; cursor:pointer;',
+                    onclick: () => {
+                      this.genHouse = h;
+                      this.genHouseQuery = h.label || `${h.community}${h.building}${h.unit}${h.room_no}`;
+                      this.genHouseResults = [];
+                      m.redraw();
+                    },
+                  }, h.label || `${h.community}${h.building}${h.unit}${h.room_no}`)
+                ))
+            : null,
+        ]),
         inputRow('数量（1-100）', this.genCount, (v) => { this.genCount = parseInt(v, 10) || 0; }),
         inputRow('可用次数', this.genMaxUses, (v) => { this.genMaxUses = parseInt(v, 10) || 0; }),
         inputRow('有效天数（留空为永不过期）', this.genDays, (v) => { this.genDays = v; }),
+        inputRow('批次标签（可选，如 2026-12交房第一批）', this.genBatch, (v) => { this.genBatch = v; }),
         m('button.Button.Button--primary', { style: noWrapBtn, disabled: this.invitesGenerating, onclick: () => this.generateInvites() }, this.invitesGenerating ? '生成中…' : '生成'),
+        m('p', { style: { color: '#666', marginTop: '8px' } }, '邀请码只存哈希，明文仅在生成时显示一次，请当场保存发放。'),
       ]),
+      this.generatedCodes.length
+        ? m('div', { style: 'border:1px solid #15803d; border-radius:6px; padding:12px; margin-bottom:12px;' }, [
+            m('strong', '刚生成的邀请码（明文仅显示这一次，请立即复制保存）'),
+            ...this.generatedCodes.map((c: any) =>
+              m('div', { style: { fontFamily: 'monospace', wordBreak: 'break-all', marginTop: '6px' } },
+                c.code + (c.assigned_residence ? `  ← ${c.assigned_residence.label}` : ''))
+            ),
+            m('div', { style: btnRowStyle }, [
+              m('button.Button', { style: noWrapBtn, onclick: () => { this.generatedCodes = []; } }, '已保存，关闭'),
+            ]),
+          ])
+        : null,
       m('div.Form-group', [
         m('label', { style: { display: 'block', marginBottom: '4px' } }, '筛选'),
         m('select.FormControl', { style: { ...SELECT_STYLE, marginBottom: '6px' }, value: this.invitesType, onchange: (e: any) => { this.invitesType = e.target.value; this.invitesPage = 1; this.loadInvites(); } }, [
@@ -470,13 +598,16 @@ class ResidencesAdminPage extends ExtensionPage {
         m('div', { style: cardStyle }, [
           m('div', { style: { fontWeight: 'bold', fontFamily: 'monospace', marginBottom: '8px', wordBreak: 'break-all' } }, c.code),
           fieldLine('类型', TYPE_LABELS[c.type] || c.type),
+          fieldLine('绑定房屋', c.assigned_residence ? c.assigned_residence.label : '未绑定（旧码）'),
+          c.batch_label ? fieldLine('批次', c.batch_label) : null,
+          c.created_by ? fieldLine('生成人', c.created_by.username) : null,
           fieldLine('已用 / 可用', `${c.used_count} / ${c.max_uses}`),
           fieldLine('过期时间', c.expires_at || '永不过期'),
           fieldLine('状态', STATUS_LABELS[c.status] || c.status),
           fieldLine('创建时间', c.created_at || ''),
-          c.status === 'unused'
+          c.status === 'unused' || c.status === 'partial'
             ? m('div', { style: btnRowStyle }, [
-                m('button.Button', { style: noWrapBtn, onclick: () => this.revokeInvite(c.id, c.code) }, '作废'),
+                m('button.Button', { style: noWrapBtn, onclick: () => this.revokeInvite(c.id, c.code) }, c.status === 'partial' ? '作废剩余次数' : '作废'),
               ])
             : null,
         ])
@@ -517,8 +648,11 @@ class ResidencesAdminPage extends ExtensionPage {
     if (!this.settings) return;
     const body: any = {};
     ['group_resident', 'group_merchant', 'group_official'].forEach((k) => {
-      if (this.settings[k] && this.settings[k].group_id) body[k] = parseInt(this.settings[k].group_id, 10);
+      const v = this.settings[k] ? this.settings[k].group_id : null;
+      body[k] = v ? parseInt(v, 10) : null; // null clears the mapping
     });
+    body.max_members_per_house = parseInt(this.settings.max_members_per_house, 10) || 0;
+    body.allow_unbound_invites = !!this.settings.allow_unbound_invites;
     req('PATCH', '/api/hooey/admin/settings', body).then(
       (res: any) => {
         this.settings = res.data || null;
@@ -526,44 +660,86 @@ class ResidencesAdminPage extends ExtensionPage {
         m.redraw();
       },
       (err: any) => {
-        this.settingsError = (err && err.response && err.response.errors && err.response.errors[0] && err.response.errors[0].detail) || '保存失败。';
+        this.settingsError = errDetail(err, '保存失败。');
         m.redraw();
       }
     );
   }
 
   settingsPane() {
-    // BUG FIX: the selects used to render as soon as `settings` arrived,
-    // while `groups` was still empty. A select rendered with no matching
-    // option falls back to its first option in the browser (管理员 1),
-    // and mithril does not re-apply an unchanged `value` attr when the
-    // options arrive later, so all three boxes stayed stuck on 管理员 (1)
-    // even though the saved values were 6/12/13. Render the selects only
-    // once groups are loaded, and compare values as strings (settings
-    // returns numbers, /api/groups returns string ids).
+    // Render selects only once groups are loaded (see note in git
+    // history: early render sticks on the first option), and compare
+    // values as strings (settings returns numbers, /api/groups
+    // returns string ids).
     if (!this.settings || this.groups.length === 0) return m('p', '加载中…');
     const rows: Array<[string, string]> = [
       ['group_resident', '认证住户组'],
       ['group_merchant', '商家组'],
-      ['group_official', '公务组'],
+      ['group_official', '公务/物业组'],
     ];
+    const check = this.settings.self_check || null;
     return m('div', [
-      m('h3', '设置：邀请码对应的组映射（改动即时生效，此前只能改数据库）'),
+      m('h3', '设置：组映射与认证规则（改动即时生效）'),
       this.settingsError ? m('div.Alert.Alert--error', this.settingsError) : null,
-      ...rows.map(([key, label]) =>
-        m('div.Form-group', [
+      (this.settings.warnings || []).length
+        ? m('div.Alert', (this.settings.warnings || []).join(' '))
+        : null,
+      ...rows.map(([key, label]) => {
+        const cur = this.settings[key] || {};
+        return m('div.Form-group', [
           m('label', { style: { display: 'block', marginBottom: '4px' } }, label),
           m('select.FormControl', {
             style: SELECT_STYLE,
-            value: this.settings[key] ? String(this.settings[key].group_id) : '',
+            value: cur.group_id ? String(cur.group_id) : '',
             onchange: (e: any) => {
               if (!this.settings[key]) this.settings[key] = {};
-              this.settings[key].group_id = parseInt(e.target.value, 10);
+              this.settings[key].group_id = e.target.value === '' ? null : parseInt(e.target.value, 10);
             },
-          }, this.groups.map((g: any) => m('option', { value: String(g.id), style: OPTION_STYLE }, `${g.name}（${g.id}）`))),
-        ])
-      ),
+          }, [
+            m('option', { value: '', style: OPTION_STYLE }, '未设置（按组名自动解析）'),
+            ...this.groups.map((g: any) => {
+              const gid = parseInt(g.id, 10);
+              const unsafe = gid === 1 || gid === 2;
+              return m('option', {
+                value: String(g.id),
+                style: OPTION_STYLE,
+                disabled: unsafe,
+              }, `${g.name}（${g.id}）${unsafe ? ' — 不可映射' : gid === 3 || gid === 4 ? ' — 谨慎' : ''}`);
+            }),
+          ]),
+          m('div', { style: { color: '#666', marginTop: '4px' } },
+            cur.resolved_group_id
+              ? `当前解析为：${cur.resolved_group_name}（${cur.resolved_group_id}，来源：${cur.resolved_source === 'setting' ? '设置' : '组名'}）`
+              : '当前未能解析到任何组，该类邀请不会授予组。'),
+        ]);
+      }),
+      inputRow('每户认证人数上限（0 为不限）', this.settings.max_members_per_house,
+        (v) => { this.settings.max_members_per_house = v; }),
+      m('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '12px' } }, [
+        m('input', {
+          type: 'checkbox',
+          checked: !!this.settings.allow_unbound_invites,
+          onchange: (e: any) => { this.settings.allow_unbound_invites = !!e.target.checked; },
+        }),
+        '允许未绑定房屋的旧邀请码注册时自选房屋（降低认证可信度，默认关）',
+      ]),
       m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.saveSettings() }, '保存设置'),
+      check
+        ? m('div', { style: 'margin-top:20px;' }, [
+            m('h3', '自检'),
+            (check.warnings || []).length
+              ? m('div', (check.warnings || []).map((w: string) => m('div.Alert', { style: { marginBottom: '6px' } }, w)))
+              : m('p', '无警告。'),
+            fieldLine('房屋总数', String(check.residences_total)),
+            fieldLine('认证人数（活跃 / 总）', `${check.membership_counts.active} / ${check.membership_counts.total}`),
+            fieldLine('有认证人的房屋', String(check.membership_counts.houses_with_members)),
+            fieldLine('超过人数上限的房屋', String(check.membership_counts.over_cap_houses)),
+            fieldLine('邀请码（总 / 已绑定 / 未绑定旧码可用 / 已作废）',
+              `${check.invite_stats.total} / ${check.invite_stats.bound} / ${check.invite_stats.unbound_active_resident} / ${check.invite_stats.revoked}`),
+            fieldLine('待审核纠错', String(check.corrections_pending)),
+            fieldLine('缺少的预期组', (check.missing_groups || []).join('、') || '无'),
+          ])
+        : null,
     ]);
   }
 
@@ -573,10 +749,14 @@ class ResidencesAdminPage extends ExtensionPage {
     req('GET', '/api/hooey/admin/poll-eligibility').then(
       (res: any) => {
         this.eligibility = res.data || null;
+        this.eligibilityError = null;
         m.redraw();
       },
-      () => {
-        this.eligibilityError = '加载失败。';
+      (err: any) => {
+        const status = err && (err.status || (err.response && err.response.status));
+        this.eligibilityError = status === 404
+          ? '投票资格接口不可用：poll-guard 插件未安装或未启用。启用后刷新本页即可查看。'
+          : '加载失败，请刷新重试。';
         m.redraw();
       }
     );
@@ -603,11 +783,95 @@ class ResidencesAdminPage extends ExtensionPage {
     ]);
   }
 
+  // ---------------- corrections ----------------
+
+  loadCorrections() {
+    this.correctionsLoading = true;
+    this.correctionsError = null;
+    const params = ['page=1', 'per_page=50'];
+    if (this.correctionsStatus) params.push('status=' + this.correctionsStatus);
+    req('GET', '/api/hooey/admin/residence-corrections?' + params.join('&')).then(
+      (res: any) => {
+        this.corrections = res.data || [];
+        this.correctionsMeta = res.meta || null;
+        this.correctionsLoading = false;
+        m.redraw();
+      },
+      (err: any) => {
+        this.correctionsError = errDetail(err, '加载失败，请刷新重试。');
+        this.correctionsLoading = false;
+        m.redraw();
+      }
+    );
+  }
+
+  async reviewCorrection(c: any, action: string) {
+    const label = action === 'approve' ? '通过' : '驳回';
+    if (!(await confirmAction(`确定${label} ${c.username || ''} 的纠错申请吗？`))) return;
+    req('POST', '/api/hooey/admin/residence-corrections/' + c.id + '/' + action, {
+      override_cap: this.correctionOverride,
+    }).then(
+      () => this.loadCorrections(),
+      (err: any) => {
+        this.correctionsError = errDetail(err, '审核失败。');
+        m.redraw();
+      }
+    );
+  }
+
+  correctionsPane() {
+    return m('div', [
+      m('h3', '认证纠错审核'),
+      m('div.Form-group', [
+        m('label', { style: { display: 'block', marginBottom: '4px' } }, '状态筛选'),
+        m('select.FormControl', {
+          style: SELECT_STYLE,
+          value: this.correctionsStatus,
+          onchange: (e: any) => { this.correctionsStatus = e.target.value; this.loadCorrections(); },
+        }, [
+          m('option', { value: '', style: OPTION_STYLE }, '全部'),
+          ...Object.keys(CORRECTION_STATUS_LABELS).map((st) =>
+            m('option', { value: st, style: OPTION_STYLE }, CORRECTION_STATUS_LABELS[st])),
+        ]),
+      ]),
+      m('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '12px' } }, [
+        m('input', {
+          type: 'checkbox',
+          checked: this.correctionOverride,
+          onchange: (e: any) => { this.correctionOverride = !!e.target.checked; },
+        }),
+        '通过时超过每户人数上限也迁移（管理员覆盖）',
+      ]),
+      this.correctionsError ? m('div.Alert.Alert--error', this.correctionsError) : null,
+      this.correctionsLoading
+        ? m('p', '加载中…')
+        : this.corrections.length === 0
+          ? m('p', '暂无纠错申请。')
+          : m('div', this.corrections.map((c: any) =>
+              m('div', { style: cardStyle }, [
+                m('div', { style: { fontWeight: 'bold', marginBottom: '8px' } },
+                  `${c.username || c.user_id}：${c.current_residence ? c.current_residence.label + ' → ' : ''}${c.requested_residence ? c.requested_residence.label : ''}`),
+                fieldLine('状态', CORRECTION_STATUS_LABELS[c.status] || c.status),
+                fieldLine('原因', c.reason),
+                fieldLine('提交时间', c.created_at || ''),
+                c.review_note ? fieldLine('审核备注', c.review_note) : null,
+                c.status === 'pending'
+                  ? m('div', { style: btnRowStyle }, [
+                      m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.reviewCorrection(c, 'approve') }, '通过'),
+                      m('button.Button', { style: noWrapBtn, onclick: () => this.reviewCorrection(c, 'reject') }, '驳回'),
+                    ])
+                  : null,
+              ])
+            )),
+    ]);
+  }
+
   // ---------------- page shell ----------------
 
   switchTab(tab: string) {
     this.tab = tab;
     if (tab === 'invites' && !this.invitesMeta) this.loadInvites();
+    if (tab === 'corrections' && !this.correctionsMeta) this.loadCorrections();
     if (tab === 'settings' && !this.settings) this.loadSettings();
     if (tab === 'eligibility' && !this.eligibility) this.loadEligibility();
   }
@@ -618,11 +882,13 @@ class ResidencesAdminPage extends ExtensionPage {
       m('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '12px 0' } }, [
         m('button.Button' + (this.tab === 'houses' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('houses') }, '房屋管理'),
         m('button.Button' + (this.tab === 'invites' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('invites') }, '邀请码管理'),
+        m('button.Button' + (this.tab === 'corrections' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('corrections') }, '认证纠错'),
         m('button.Button' + (this.tab === 'settings' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('settings') }, '设置'),
         m('button.Button' + (this.tab === 'eligibility' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('eligibility') }, '投票资格'),
       ]),
       this.tab === 'houses' ? this.housesPane() : null,
       this.tab === 'invites' ? this.invitesPane() : null,
+      this.tab === 'corrections' ? this.correctionsPane() : null,
       this.tab === 'settings' ? this.settingsPane() : null,
       this.tab === 'eligibility' ? this.eligibilityPane() : null,
     ]);

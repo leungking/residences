@@ -3,6 +3,7 @@
 namespace Hooey\Residences\Api\Controllers\Admin;
 
 use Carbon\Carbon;
+use Hooey\Residences\Audit;
 use Hooey\Residences\InviteCode;
 use Illuminate\Support\Arr;
 use Laminas\Diactoros\Response\JsonResponse;
@@ -11,7 +12,9 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
 /**
- * Revoke an invite code. Only unused codes can be revoked.
+ * Revoke an invite code's remaining uses. Works for unused and
+ * partially used codes; exhausted or already-revoked codes cannot be
+ * revoked. Past redemptions are untouched.
  */
 class AdminInviteRevokeController implements RequestHandlerInterface
 {
@@ -19,22 +22,28 @@ class AdminInviteRevokeController implements RequestHandlerInterface
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        $this->assertAdmin($request);
+        $actor = $this->assertAdmin($request);
 
         $id = (int) Arr::get($request->getAttribute('routeParameters'), 'id');
         $code = InviteCode::find($id);
 
         if (! $code) {
-            return new JsonResponse(['errors' => [['detail' => '邀请码不存在。']]], 404);
+            return $this->error('邀请码不存在。', 404);
         }
-
-        if ($code->status() !== 'unused') {
-            return new JsonResponse(['errors' => [['detail' => '只有未用的码可以作废。']]], 422);
+        if ($code->revoked_at !== null) {
+            return $this->error('该邀请码已作废。');
+        }
+        if ($code->isExhausted()) {
+            return $this->error('该邀请码已用完，无剩余次数可作废。');
         }
 
         $code->revoked_at = Carbon::now();
         $code->save();
 
-        return new JsonResponse(['data' => ['id' => $code->id, 'status' => 'revoked']]);
+        Audit::log((int) $actor->id, 'invite_revoke', null,
+            $code->assigned_residence_id ? (int) $code->assigned_residence_id : null,
+            (int) $code->id, ['used_count' => (int) $code->used_count]);
+
+        return new JsonResponse(['data' => ['id' => (int) $code->id, 'status' => 'revoked']]);
     }
 }

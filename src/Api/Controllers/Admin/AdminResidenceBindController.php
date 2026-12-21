@@ -2,13 +2,13 @@
 
 namespace Hooey\Residences\Api\Controllers\Admin;
 
-use Flarum\Group\Group;
-use Flarum\Settings\SettingsRepositoryInterface;
 use Flarum\User\User;
-use Hooey\Residences\InviteCode;
+use Hooey\Residences\Audit;
 use Hooey\Residences\InviteRedemption;
 use Hooey\Residences\Residence;
 use Hooey\Residences\ResidenceMembership;
+use Hooey\Residences\ResidenceService;
+use Illuminate\Database\Capsule\Manager as DB;
 use Illuminate\Support\Arr;
 use Laminas\Diactoros\Response\JsonResponse;
 use Psr\Http\Message\ResponseInterface;
@@ -16,130 +16,107 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
 /**
- * Bind / unbind a certified user for one residence (admin-only).
+ * Admin bind / unbind of a certified user for one residence.
  *
- * Binding only creates the membership (admin assignment, no invite
- * consumption, so no redemption record and no cert source on /my-houses).
- * It also grants the certified-resident group: certification is what
- * earns the group, so an admin-certified user must hold it just like an
- * invite-certified one (same settings mapping as registration).
- * Unbinding removes the group again once the user holds no residence
- * membership at all; other groups are never touched here.
- * Unbinding fully reverses an invite certification: it removes the
- * membership, the matching redemption rows, and decrements the affected
- * codes' used_count (floored at 0) so the code becomes usable again.
+ * Bind enforces the per-house cap unless the admin explicitly sends
+ * override_cap=true, accepts role owner|family|tenant, and grants the
+ * resolved resident group (setting, else group named 认证住户).
+ *
+ * Unbind removes ONLY the membership. Redemption history is kept and
+ * used_count is NOT decremented: a consumed invite never becomes
+ * reusable again. The resident group is removed once the user holds
+ * no active membership.
  */
 class AdminResidenceBindController implements RequestHandlerInterface
 {
     use RequiresAdmin;
 
-    public function __construct(protected SettingsRepositoryInterface $settings)
+    public function __construct(protected ResidenceService $service)
     {
     }
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        $this->assertAdmin($request);
+        $actor = $this->assertAdmin($request);
 
         $params = $request->getAttribute('routeParameters');
         $residenceId = (int) Arr::get($params, 'id');
         $method = strtoupper($request->getMethod());
-
         $residence = Residence::find($residenceId);
 
         if (! $residence) {
-            return new JsonResponse(['errors' => [['detail' => '房屋不存在。']]], 404);
+            return $this->error('房屋不存在。', 404);
         }
 
         if ($method === 'POST') {
-            return $this->bind($request, $residence);
+            return $this->bind($request, $residence, (int) $actor->id);
         }
-
         if ($method === 'DELETE') {
-            return $this->unbind($residence, (int) Arr::get($params, 'userId'));
+            return $this->unbind($residence, (int) Arr::get($params, 'userId'), (int) $actor->id);
         }
 
-        return new JsonResponse(['errors' => [['detail' => 'Unsupported method.']]], 405);
+        return $this->error('Unsupported method.', 405);
     }
 
-    private function bind(ServerRequestInterface $request, Residence $residence): ResponseInterface
+    private function bind(ServerRequestInterface $request, Residence $residence, int $actorId): ResponseInterface
     {
-        $userId = (int) ($this->body($request)['user_id'] ?? 0);
+        $input = $this->body($request);
+        $userId = (int) ($input['user_id'] ?? 0);
         $user = $userId > 0 ? User::find($userId) : null;
+        $role = (string) ($input['role'] ?? 'owner');
+        $overrideCap = ! empty($input['override_cap']);
 
         if (! $user) {
-            return new JsonResponse(['errors' => [['detail' => '用户不存在。']]], 422);
+            return $this->error('用户不存在。');
+        }
+        if (! in_array($role, ResidenceMembership::ROLES, true)) {
+            return $this->error('角色无效（owner/family/tenant）。');
         }
 
-        ResidenceMembership::firstOrCreate([
-            'user_id' => $user->id,
-            'residence_id' => $residence->id,
-        ]);
+        try {
+            $membership = DB::transaction(function () use ($user, $residence, $role, $actorId, $overrideCap) {
+                $m = $this->service->grantMembership(
+                    (int) $user->id, (int) $residence->id, $role, $actorId, $overrideCap
+                );
+                $this->service->syncResidentGroup($user);
+                Audit::log($actorId, 'bind', (int) $user->id, (int) $residence->id,
+                    null, ['role' => $role, 'override_cap' => $overrideCap]);
 
-        // Additive only: never removes the user's other groups.
-        $this->grantResidentGroup($user);
+                return $m;
+            });
+        } catch (\DomainException $e) {
+            return $this->error($e->getMessage());
+        }
 
         return new JsonResponse(['data' => [
-            'residence_id' => $residence->id,
-            'user_id' => $user->id,
+            'residence_id' => (int) $residence->id,
+            'user_id' => (int) $user->id,
             'username' => $user->username,
+            'role' => $membership->role,
+            'status' => $membership->status,
         ]], 201);
     }
 
-    private function unbind(Residence $residence, int $userId): ResponseInterface
+    private function unbind(Residence $residence, int $userId, int $actorId): ResponseInterface
     {
-        $deleted = ResidenceMembership::where('user_id', $userId)
-            ->where('residence_id', $residence->id)->delete();
+        $kept = InviteRedemption::where('user_id', $userId)
+            ->where('residence_id', $residence->id)->count();
 
-        $redemptions = InviteRedemption::where('user_id', $userId)
-            ->where('residence_id', $residence->id)->get();
-
-        foreach ($redemptions as $redemption) {
-            $code = InviteCode::find($redemption->invite_code_id);
-
-            if ($code && $code->used_count > 0) {
-                $code->decrement('used_count');
-            }
-
-            $redemption->delete();
-        }
-
-        // Certification is what earns the resident group: once the user
-        // holds no membership at all, the group goes away too. Only the
-        // resident group is touched here, never merchant/official/mod.
-        if (ResidenceMembership::where('user_id', $userId)->count() === 0) {
+        $removed = DB::transaction(function () use ($residence, $userId, $actorId, $kept) {
+            $removed = $this->service->removeMembership($userId, (int) $residence->id);
             $user = User::find($userId);
-            $groupId = $this->residentGroupId();
-
-            if ($user && $groupId > 0) {
-                $user->groups()->detach([$groupId]);
+            if ($user) {
+                $this->service->syncResidentGroup($user);
             }
-        }
+            Audit::log($actorId, 'unbind', $userId, (int) $residence->id,
+                null, ['removed' => $removed, 'redemptions_kept' => $kept]);
+
+            return $removed;
+        });
 
         return new JsonResponse(['data' => [
-            'removed' => $deleted > 0,
-            'redemptions_removed' => count($redemptions),
+            'removed' => $removed,
+            'redemptions_kept' => $kept,
         ]]);
-    }
-
-    /**
-     * The certified-resident group: the settings mapping when set, group 6
-     * otherwise (6 is the current mapping value). Returns 0 when the
-     * resolved group does not exist, in which case no group is touched.
-     */
-    private function residentGroupId(): int
-    {
-        $groupId = (int) ($this->settings->get('hooey-residences.group_resident') ?: 6);
-
-        return $groupId > 0 && Group::where('id', $groupId)->exists() ? $groupId : 0;
-    }
-
-    private function grantResidentGroup(User $user): void
-    {
-        $groupId = $this->residentGroupId();
-
-        if ($groupId > 0) {
-            $user->groups()->syncWithoutDetaching([$groupId]);
-        }
     }
 }

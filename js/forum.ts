@@ -16,12 +16,33 @@ const SOURCE_LABELS: Record<string, string> = {
 
 // One shared house-line format, used by both /my-houses and the
 // profile-page section so the two can never drift apart.
+const ROLE_LABELS: Record<string, string> = { owner: '业主', family: '家属', tenant: '租户' };
+const MEMBERSHIP_STATUS_LABELS: Record<string, string> = { active: '', pending: '待审核', revoked: '已撤销' };
+
 function houseLine(h: any): string {
   const source = h.source_type ? SOURCE_LABELS[h.source_type] : null;
+  const role = h.role && h.role !== 'owner' ? ROLE_LABELS[h.role] : null;
+  const status = h.status ? MEMBERSHIP_STATUS_LABELS[h.status] : null;
   return (
     `${h.community}${h.building}${h.unit}${h.room_no} · ${h.layout_name || ''} · ${h.forecast_area ? h.forecast_area + '㎡' : ''}` +
+    (role ? ` · ${role}` : '') +
+    (status ? ` · ${status}` : '') +
     (source ? ` · 认证来源：${source}` : '')
   );
+}
+
+// Flarum 2.1 app.confirm() returns a Promise<boolean>; fall back to
+// window.confirm on older cores.
+async function confirmAction(message: string): Promise<boolean> {
+  const a: any = app as any;
+  if (a && typeof a.confirm === 'function') {
+    try {
+      return !!(await a.confirm(message));
+    } catch (e) {
+      return false;
+    }
+  }
+  return window.confirm(message);
 }
 
 // ---- Personal loan section (per verified house on /my-houses) ----
@@ -143,13 +164,19 @@ function planToForm(plan: any): any {
 
 // Effective commercial/fund split for the form: commercial mode puts the
 // whole loan in commercial, gjj mode in fund, combined uses the entered
-// fund amount (blank = min(700000, loan total), same default as the old
-// site) and the remainder in commercial.
+// fund amount (blank = min(provident cap, loan total); cap comes from the
+// mortgage-calc setting serialized to the forum) and the remainder in
+// commercial.
+function providentCap(): number {
+  const v = Number((app as any).forum?.attribute?.('hooeyMortgageProvidentCap'));
+  return v > 0 ? v : 700000;
+}
+
 function formAmounts(form: any): { commercial: number; gjj: number } {
   const total = Number(form.loan_total || 0);
   if (form.loan_mode === 'commercial') return { commercial: total, gjj: 0 };
   if (form.loan_mode === 'gjj') return { commercial: 0, gjj: total };
-  const gjj = form.gjj_amount !== '' ? Number(form.gjj_amount) : Math.min(700000, total);
+  const gjj = form.gjj_amount !== '' ? Number(form.gjj_amount) : Math.min(providentCap(), total);
   return { commercial: total - gjj, gjj };
 }
 
@@ -253,8 +280,8 @@ class HouseLoanSection extends Component {
     );
   }
 
-  deletePlan(plan: any) {
-    if (!window.confirm('确定删除该贷款方案吗？相关的提前还款、商转公与利率记录会一并删除。')) return;
+  async deletePlan(plan: any) {
+    if (!(await confirmAction('确定删除该贷款方案吗？相关的提前还款、商转公与利率记录会一并删除。'))) return;
     (app as any)
       .request({ method: 'DELETE', url: '/api/hooey/mortgages/' + plan.id })
       .then(
@@ -638,6 +665,218 @@ class HouseLoanSection extends Component {
   }
 }
 
+// Card shell matching the election pages: white card inside the
+// Flarum .container, so standalone plugin pages are not bare.
+const CARD_STYLE: Record<string, string> = {
+  border: '1px solid #e2e8f0',
+  borderRadius: '8px',
+  padding: '12px',
+  marginBottom: '12px',
+  backgroundColor: '#ffffff',
+};
+
+
+// ---- 认证纠错 section (on /my-houses, logged-in only) ----
+const CORRECTION_STATUS_LABELS: Record<string, string> = {
+  pending: '待审核',
+  approved: '已通过',
+  rejected: '已驳回',
+};
+
+class CorrectionSection extends Component {
+  loading: boolean = true;
+  items: any[] = [];
+  error: string | null = null;
+  notice: string | null = null;
+  query: string = '';
+  results: any[] = [];
+  selected: any = null;
+  currentId: string = '';
+  reason: string = '';
+  busy: boolean = false;
+  timer: any = null;
+
+  oninit(vnode: any) {
+    super.oninit(vnode);
+    this.houses = vnode.attrs.houses || [];
+    this.load();
+  }
+  houses: any[] = [];
+
+  load() {
+    (app as any)
+      .request({ method: 'GET', url: '/api/hooey/my-residence-corrections' })
+      .then(
+        (res: any) => {
+          this.items = res.data || [];
+          this.loading = false;
+          m.redraw();
+        },
+        () => {
+          this.loading = false;
+          m.redraw();
+        }
+      );
+  }
+
+  search(q: string) {
+    this.query = q;
+    this.selected = null;
+    if (this.timer) clearTimeout(this.timer);
+    if (q.trim().length < 2) {
+      this.results = [];
+      return;
+    }
+    this.timer = setTimeout(() => {
+      (app as any)
+        .request({ method: 'GET', url: '/api/hooey/residences/search?q=' + encodeURIComponent(q.trim()) })
+        .then(
+          (res: any) => {
+            this.results = res.data || [];
+            m.redraw();
+          },
+          () => {
+            this.results = [];
+            m.redraw();
+          }
+        );
+    }, 300);
+  }
+
+  submit() {
+    if (!this.selected) {
+      this.error = '请先搜索并选择要纠正到的房屋。';
+      return;
+    }
+    if (this.reason.trim().length < 5) {
+      this.error = '请填写纠错原因（至少 5 字）。';
+      return;
+    }
+    this.busy = true;
+    this.error = null;
+    (app as any)
+      .request({
+        method: 'POST',
+        url: '/api/hooey/residence-corrections',
+        body: {
+          requested_residence_id: this.selected.id,
+          current_residence_id: this.currentId ? parseInt(this.currentId, 10) : null,
+          reason: this.reason.trim(),
+        },
+      })
+      .then(
+        () => {
+          this.busy = false;
+          this.notice = '纠错申请已提交，等待管理员审核。';
+          this.selected = null;
+          this.query = '';
+          this.reason = '';
+          this.load();
+          m.redraw();
+        },
+        (err: any) => {
+          this.busy = false;
+          this.error = apiError(err);
+          m.redraw();
+        }
+      );
+  }
+
+  view() {
+    return m('div.HooeyCorrection', { style: 'margin-top:24px; border-top:1px solid #e5e7eb; padding-top:16px;' }, [
+      m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '认证纠错'),
+      m('p', { style: 'font-size:14px; color:#6b7280;' }, '认证房屋有误时，在这里申请纠正到正确房屋，管理员审核通过后生效。'),
+      this.notice ? m('p', { style: 'color:#15803d; font-size:16px;' }, this.notice) : null,
+      this.error ? m('p', { style: 'color:#dc2626; font-size:16px;' }, this.error) : null,
+      this.houses.length
+        ? m('div', { style: 'margin-bottom:10px;' }, [
+            m('label', { style: 'display:block; font-size:16px; margin-bottom:4px;' }, '当前认证房屋（可选，审核通过后将移除该认证）'),
+            m(
+              'select',
+              {
+                style: SELECT_STYLE,
+                value: this.currentId,
+                onchange: (e: any) => {
+                  this.currentId = e.target.value;
+                },
+              },
+              [
+                m('option', { value: '' }, '不移除现有认证'),
+                ...this.houses.map((h: any) =>
+                  m('option', { value: String(h.id) }, `${h.community}${h.building}${h.unit}${h.room_no}`)
+                ),
+              ]
+            ),
+          ])
+        : null,
+      m('div', { style: 'margin-bottom:10px;' }, [
+        m('label', { style: 'display:block; font-size:16px; margin-bottom:4px;' }, '要纠正到的房屋（搜索选择）'),
+        m('input', {
+          style: INPUT_STYLE,
+          type: 'text',
+          placeholder: '搜索小区/楼栋/房号，如 41栋、1002',
+          value: this.query,
+          oninput: (e: any) => this.search(e.target.value),
+        }),
+        this.selected
+          ? m('div', { style: 'margin-top:4px; font-size:16px;' }, '已选：' + this.selected.label)
+          : null,
+        this.results.length
+          ? m(
+              'ul',
+              { style: 'list-style:none; padding:0; margin:4px 0 0; border:1px solid #ddd; max-height:200px; overflow:auto;' },
+              this.results.map((h: any) =>
+                m(
+                  'li',
+                  {
+                    style: 'padding:6px 8px; cursor:pointer; font-size:16px;',
+                    onclick: () => {
+                      this.selected = { ...h, label: h.label || `${h.community}${h.building}${h.unit}${h.room_no}` };
+                      this.query = this.selected.label;
+                      this.results = [];
+                      m.redraw();
+                    },
+                  },
+                  h.label || `${h.community}${h.building}${h.unit}${h.room_no}`
+                )
+              )
+            )
+          : null,
+      ]),
+      m('div', { style: 'margin-bottom:10px;' }, [
+        m('label', { style: 'display:block; font-size:16px; margin-bottom:4px;' }, '纠错原因'),
+        m('textarea', {
+          style: INPUT_STYLE,
+          rows: 3,
+          placeholder: '如：注册时选错单元，实际为…',
+          value: this.reason,
+          oninput: (e: any) => {
+            this.reason = e.target.value;
+          },
+        }),
+      ]),
+      m(
+        'button.Button.Button--primary',
+        { type: 'button', disabled: this.busy, onclick: () => this.submit() },
+        this.busy ? '提交中…' : '提交纠错申请'
+      ),
+      this.loading
+        ? m('p', { style: 'font-size:16px; margin-top:12px;' }, '加载中…')
+        : this.items.length
+          ? m('div', { style: 'margin-top:16px;' }, [
+              m('h4', { style: 'font-size:16px; margin:0 0 8px;' }, '我的纠错申请'),
+              ...this.items.map((c: any) =>
+                m('div', { key: c.id, style: 'border:1px solid #e5e7eb; border-radius:8px; padding:10px; margin-bottom:8px; font-size:16px;' }, [
+                  m('div', `${c.current_residence ? c.current_residence.label + ' → ' : ''}${c.requested_residence ? c.requested_residence.label : ''} · ${CORRECTION_STATUS_LABELS[c.status] || c.status}`),
+                  m('div', { style: 'color:#6b7280; font-size:14px;' }, c.reason + (c.review_note ? `（审核备注：${c.review_note}）` : '')),
+                ])
+              ),
+            ])
+          : null,
+    ]);
+  }
+}
+
 // NOTE: Flarum 2.x DefaultResolver only accepts Component subclasses (or lazy
 // imports) as route components. A plain object component is treated as an
 // async import, called as a function, and the resulting error silently
@@ -689,22 +928,23 @@ class MyHousesPage extends Component {
 
   view() {
     if (this.loading) {
-      return m('div.HooeyMyHouses', m('p', '加载中…'));
+      return m('div.container', m('div.HooeyMyHouses', { style: CARD_STYLE }, m('p', '加载中…')));
     }
 
     if (this.error) {
-      return m('div.HooeyMyHouses', [m('h2', '我的房屋'), m('p', this.error)]);
+      return m('div.container', m('div.HooeyMyHouses', { style: CARD_STYLE }, [m('h2', '我的房屋'), m('p', this.error)]));
     }
 
     if (!this.houses.length) {
-      return m('div.HooeyMyHouses', [
+      return m('div.container', m('div.HooeyMyHouses', { style: CARD_STYLE }, [
         m('h2', '我的房屋'),
         m(LinkButton, { href: (app as any).route('hooey.mortgage') }, '房贷计算 →'),
         m('p', '暂无已认证房屋。'),
-      ]);
+        m(CorrectionSection, { houses: this.houses }),
+      ]));
     }
 
-    return m('div.HooeyMyHouses', [
+    return m('div.container', m('div.HooeyMyHouses', { style: CARD_STYLE }, [
       m('h2', '我的房屋'),
       m(LinkButton, { href: (app as any).route('hooey.mortgage') }, '房贷计算 →'),
       m(
@@ -712,11 +952,14 @@ class MyHousesPage extends Component {
         this.houses.map((h: any) =>
           m('div.HooeyMyHouses-house', { key: h.id, style: 'margin-bottom:24px;' }, [
             m('p', { style: 'font-size:16px; font-weight:bold;' }, houseLine(h)),
-            m(HouseLoanSection, { house: h, feed: this.feed }),
+            !h.status || h.status === 'active'
+              ? m(HouseLoanSection, { house: h, feed: this.feed })
+              : null,
           ])
         )
       ),
-    ]);
+      m(CorrectionSection, { houses: this.houses }),
+    ]));
   }
 }
 
@@ -787,19 +1030,23 @@ class MyHousesSection extends Component {
   // Verified-resident badge: shown next to the author on posts and on
   // the user profile card (both render user.badges()). Boolean only,
   // never a house number, so it is safe to show publicly.
-  // Dedupe: group 6 already renders as the "认证住户" group badge
-  // (core adds it under key `group6`), which means the same thing, so
-  // only show this badge when the group badge is absent (e.g. users
-  // bound by an admin without the group).
-  // NOTE: use has(), not get(), for the existence check. Core
-  // ItemList.get() reads this._items[key].content, so a missing key
-  // throws TypeError; the try/catch below used to swallow that throw
-  // and skip the badge for exactly the users who should show it
-  // (verified but no group 6), while group-6 users worked fine.
+  // Dedupe: the resolved resident group already renders as its group
+  // badge (core key `group<id>`), which means the same thing, so only
+  // show this badge when that group badge is absent. The group id
+  // comes from the forum payload (Extend\Settings serializeToForum,
+  // resolved server-side from the setting or the 认证住户 group name);
+  // it is never hardcoded here. When unresolved (null), no dedupe.
+  // NOTE: use has(), not get(), for the existence check: core
+  // ItemList.get() throws on a missing key.
   extend((User as any).prototype, 'badges', function (this: any, badges: any) {
     try {
+      const residentGroupId = (app as any).forum
+        ? (app as any).forum.attribute('hooeyResidencesResidentGroupId')
+        : null;
       const hasGroupBadge =
-        typeof badges.has === 'function' ? badges.has('group6') : false;
+        residentGroupId && typeof badges.has === 'function'
+          ? badges.has('group' + residentGroupId)
+          : false;
       if (this.attribute('is_verified_resident') && !hasGroupBadge) {
         badges.add(
           'verified-resident',
@@ -894,7 +1141,7 @@ class MyHousesSection extends Component {
     items.add(
       'hooey-residence',
       m('div.Form-group', [
-        m('label.label', '房屋（住户码必填，可搜索选择）'),
+        m('label.label', '房屋（须与邀请码绑定的房屋一致，可搜索选择）'),
         m('input.FormControl', {
           name: 'residence_search',
           type: 'text',

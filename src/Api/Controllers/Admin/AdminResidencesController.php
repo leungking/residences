@@ -2,7 +2,11 @@
 
 namespace Hooey\Residences\Api\Controllers\Admin;
 
+use Hooey\Residences\Audit;
+use Hooey\Residences\InviteCode;
+use Hooey\Residences\InviteRedemption;
 use Hooey\Residences\Residence;
+use Hooey\Residences\ResidenceCorrection;
 use Hooey\Residences\ResidenceMembership;
 use Illuminate\Support\Arr;
 use Laminas\Diactoros\Response\JsonResponse;
@@ -20,7 +24,7 @@ class AdminResidencesController implements RequestHandlerInterface
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        $this->assertAdmin($request);
+        $actor = $this->assertAdmin($request);
 
         $method = strtoupper($request->getMethod());
         $id = Arr::get($request->getAttribute('routeParameters'), 'id');
@@ -30,15 +34,15 @@ class AdminResidencesController implements RequestHandlerInterface
         }
 
         if ($method === 'POST' && $id === null) {
-            return $this->store($request);
+            return $this->store($request, (int) $actor->id);
         }
 
         if ($method === 'PATCH' && $id !== null) {
-            return $this->update($request, (int) $id);
+            return $this->update($request, (int) $id, (int) $actor->id);
         }
 
         if ($method === 'DELETE' && $id !== null) {
-            return $this->destroy((int) $id);
+            return $this->destroy((int) $id, (int) $actor->id);
         }
 
         return new JsonResponse(['errors' => [['detail' => 'Unsupported method.']]], 405);
@@ -73,14 +77,18 @@ class AdminResidencesController implements RequestHandlerInterface
         $certified = [];
 
         if (! empty($ids)) {
-            $members = ResidenceMembership::query()
+            $members = ResidenceMembership::query()->active()
                 ->join('users', 'users.id', '=', 'hooey_residence_memberships.user_id')
                 ->whereIn('hooey_residence_memberships.residence_id', $ids)
-                ->select('hooey_residence_memberships.residence_id', 'users.id as user_id', 'users.username')
+                ->select('hooey_residence_memberships.residence_id', 'users.id as user_id', 'users.username',
+                    'hooey_residence_memberships.role', 'hooey_residence_memberships.status')
                 ->get();
 
             foreach ($members as $m) {
-                $certified[$m->residence_id][] = ['id' => (int) $m->user_id, 'username' => $m->username];
+                $certified[$m->residence_id][] = [
+                    'id' => (int) $m->user_id, 'username' => $m->username,
+                    'role' => $m->role, 'status' => $m->status,
+                ];
             }
         }
 
@@ -96,7 +104,7 @@ class AdminResidencesController implements RequestHandlerInterface
         ]);
     }
 
-    private function store(ServerRequestInterface $request): ResponseInterface
+    private function store(ServerRequestInterface $request, int $actorId): ResponseInterface
     {
         $input = $this->body($request);
         $error = $this->validate($input);
@@ -110,11 +118,12 @@ class AdminResidencesController implements RequestHandlerInterface
         }
 
         $residence = Residence::create($this->fields($input));
+        Audit::log($actorId, 'residence_create', null, (int) $residence->id);
 
         return new JsonResponse(['data' => $this->serialize($residence, [])], 201);
     }
 
-    private function update(ServerRequestInterface $request, int $id): ResponseInterface
+    private function update(ServerRequestInterface $request, int $id, int $actorId): ResponseInterface
     {
         $residence = Residence::find($id);
 
@@ -136,11 +145,12 @@ class AdminResidencesController implements RequestHandlerInterface
 
         $residence->fill($this->fields($input));
         $residence->save();
+        Audit::log($actorId, 'residence_update', null, (int) $residence->id);
 
         return new JsonResponse(['data' => $this->serialize($residence, $this->certifiedUsers($id))]);
     }
 
-    private function destroy(int $id): ResponseInterface
+    private function destroy(int $id, int $actorId): ResponseInterface
     {
         $residence = Residence::find($id);
 
@@ -148,13 +158,20 @@ class AdminResidencesController implements RequestHandlerInterface
             return new JsonResponse(['errors' => [['detail' => '房屋不存在。']]], 404);
         }
 
-        if (ResidenceMembership::where('residence_id', $id)->exists()) {
-            return new JsonResponse(['errors' => [['detail' => '该房屋已有认证人，请先解绑后再删除。']]], 422);
+        // History is never deleted with a house: memberships,
+        // redemptions, bound invites and corrections all block
+        // deletion so the audit trail stays intact.
+        if (ResidenceMembership::where('residence_id', $id)->exists()
+            || InviteRedemption::where('residence_id', $id)->exists()
+            || InviteCode::where('assigned_residence_id', $id)->exists()
+            || ResidenceCorrection::where('requested_residence_id', $id)
+                ->orWhere('current_residence_id', $id)->exists()) {
+            return new JsonResponse(['errors' => [['detail' => '该房屋已有认证/邀请/纠错记录，不能删除（记录需保留备查）。']]], 422);
         }
 
-        // Defensive cleanup of any orphan redemption rows for this house.
-        \Hooey\Residences\InviteRedemption::where('residence_id', $id)->delete();
+        $label = $residence->label();
         $residence->delete();
+        Audit::log($actorId, 'residence_delete', null, $id, null, ['label' => $label]);
 
         return new JsonResponse(['data' => ['deleted' => true]]);
     }
@@ -186,9 +203,17 @@ class AdminResidencesController implements RequestHandlerInterface
             }
         }
 
+        foreach (['community' => 100, 'building' => 50, 'unit' => 50, 'room_no' => 50,
+                  'layout_name' => 50, 'remark' => 500] as $key => $max) {
+            if (isset($input[$key]) && mb_strlen((string) $input[$key]) > $max) {
+                return $key.' 不能超过 '.$max.' 字。';
+            }
+        }
+
         foreach (['forecast_area', 'inner_area', 'shared_area', 'unit_price', 'sale_total_price'] as $key) {
-            if (isset($input[$key]) && $input[$key] !== '' && $input[$key] !== null && ! is_numeric($input[$key])) {
-                return '面积与价格须为数字。';
+            if (isset($input[$key]) && $input[$key] !== '' && $input[$key] !== null
+                && (! is_numeric($input[$key]) || (float) $input[$key] < 0)) {
+                return '面积与价格须为非负数字。';
             }
         }
 
@@ -211,16 +236,20 @@ class AdminResidencesController implements RequestHandlerInterface
 
     private function certifiedUsers(int $residenceId): array
     {
-        $members = ResidenceMembership::query()
+        $members = ResidenceMembership::query()->active()
             ->join('users', 'users.id', '=', 'hooey_residence_memberships.user_id')
             ->where('hooey_residence_memberships.residence_id', $residenceId)
-            ->select('users.id as user_id', 'users.username')
+            ->select('users.id as user_id', 'users.username',
+                'hooey_residence_memberships.role', 'hooey_residence_memberships.status')
             ->get();
 
         $out = [];
 
         foreach ($members as $m) {
-            $out[] = ['id' => (int) $m->user_id, 'username' => $m->username];
+            $out[] = [
+                'id' => (int) $m->user_id, 'username' => $m->username,
+                'role' => $m->role, 'status' => $m->status,
+            ];
         }
 
         return $out;

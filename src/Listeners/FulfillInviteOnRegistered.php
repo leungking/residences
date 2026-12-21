@@ -2,28 +2,37 @@
 
 namespace Hooey\Residences\Listeners;
 
-use Flarum\Group\Group;
-use Flarum\Settings\SettingsRepositoryInterface;
+use Carbon\Carbon;
 use Flarum\User\Event\Registered;
+use Hooey\Residences\Audit;
+use Hooey\Residences\GroupResolver;
+use Hooey\Residences\InviteCode;
 use Hooey\Residences\InviteRedemption;
-use Hooey\Residences\ResidenceMembership;
+use Hooey\Residences\ResidenceService;
+use Illuminate\Database\Capsule\Manager as DB;
 
 /**
- * Applies the side effects of a validated invite registration:
- * residence membership (owner/resident codes), redemption record,
- * used_count increment, and group assignment.
+ * Authoritative, atomic invite redemption.
  *
- * Group assignment is NOT hardcoded: it reads the settings keys
- * hooey-residences.group_resident / group_merchant / group_official.
- * Owner-type codes grant the resident group (the former owner group was
- * merged into residents in the 2026-10-26 simplification; the owner code
- * type is still recorded on the redemption for display). When a key is
- * unset, no group is assigned.
+ * Everything happens in one transaction and the code is consumed with
+ * a conditional UPDATE (used_count < max_uses, not revoked, not
+ * expired), so concurrent registrations can never exceed max_uses:
+ * the loser updates 0 rows, the whole transaction rolls back (no
+ * membership, no redemption), and the failure is audit-logged. The
+ * user account itself already exists at this point (Registered fires
+ * after save); a lost race leaves an uncertified account that an
+ * admin can bind manually — it never leaves a half-certification.
+ *
+ * Group assignment resolves through GroupResolver (setting, else the
+ * group named 认证住户 / 商家 / 物业服务). Owner codes grant the
+ * resident group.
  */
 class FulfillInviteOnRegistered
 {
-    public function __construct(protected SettingsRepositoryInterface $settings)
-    {
+    public function __construct(
+        protected GroupResolver $groups,
+        protected ResidenceService $service
+    ) {
     }
 
     public function handle(Registered $event): void
@@ -38,30 +47,61 @@ class FulfillInviteOnRegistered
 
         unset(ValidateInviteOnSaving::$pending[$key]);
 
-        $invite = $pending['code'];
+        $inviteId = $pending['invite_id'];
         $residenceId = $pending['residence_id'];
 
-        if ($residenceId) {
-            ResidenceMembership::firstOrCreate([
-                'user_id' => $user->id,
-                'residence_id' => $residenceId,
-            ]);
-        }
+        try {
+            DB::transaction(function () use ($user, $inviteId, $residenceId) {
+                $now = Carbon::now();
 
-        InviteRedemption::create([
-            'invite_code_id' => $invite->id,
-            'user_id' => $user->id,
-            'residence_id' => $residenceId,
-        ]);
+                $consumed = DB::table('hooey_invite_codes')
+                    ->where('id', $inviteId)
+                    ->whereColumn('used_count', '<', 'max_uses')
+                    ->whereNull('revoked_at')
+                    ->where(function ($q) use ($now) {
+                        $q->whereNull('expires_at')->orWhere('expires_at', '>', $now);
+                    })
+                    ->update([
+                        'used_count' => DB::raw('used_count + 1'),
+                        'updated_at' => $now,
+                    ]);
 
-        $invite->increment('used_count');
+                if ($consumed !== 1) {
+                    throw new \DomainException('邀请码已被用完、作废或过期。');
+                }
 
-        // Owner codes grant the resident group (owner group merged away).
-        $groupKey = $invite->type === 'owner' ? 'resident' : $invite->type;
-        $groupId = (int) ($this->settings->get('hooey-residences.group_'.$groupKey) ?: 0);
+                $invite = InviteCode::findOrFail($inviteId);
 
-        if ($groupId > 0 && Group::where('id', $groupId)->exists()) {
-            $user->groups()->syncWithoutDetaching([$groupId]);
+                // Bound code is authoritative even if the stash drifted.
+                $effectiveResidenceId = $invite->assigned_residence_id
+                    ? (int) $invite->assigned_residence_id
+                    : $residenceId;
+
+                if ($effectiveResidenceId !== null) {
+                    // Throws DomainException at the per-house cap,
+                    // rolling back the consumption above.
+                    $this->service->grantMembership(
+                        (int) $user->id,
+                        $effectiveResidenceId,
+                        $invite->type === 'owner' ? 'owner' : 'family'
+                    );
+                }
+
+                InviteRedemption::create([
+                    'invite_code_id' => $inviteId,
+                    'user_id' => $user->id,
+                    'residence_id' => $effectiveResidenceId,
+                ]);
+
+                $groupKey = $invite->type === 'owner' ? 'resident' : $invite->type;
+                $this->service->grantMappedGroup($user, $groupKey);
+
+                Audit::log((int) $user->id, 'invite_redeem', (int) $user->id,
+                    $effectiveResidenceId, $inviteId, ['type' => $invite->type]);
+            });
+        } catch (\Throwable $e) {
+            Audit::log((int) $user->id, 'invite_redeem_failed', (int) $user->id,
+                $residenceId, $inviteId, ['error' => $e->getMessage()]);
         }
     }
 }
