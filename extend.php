@@ -117,7 +117,9 @@ return [
         ->field('displayName', function ($field) {
             return $field->get(function (User $user, Context $context) {
                 $name = $user->display_name;
-                if ($context->getActor()->isGuest()) {
+                if ($context->getActor()->isGuest() || $user->isAdmin()) {
+                    // Admins are exempt from the 未认证 suffix
+                    // (user instruction 2026-12-21).
                     return $name;
                 }
                 $label = DisplayNameLabel::forUser((int) $user->id);
