@@ -40,23 +40,23 @@ function houseInfoCard(h: any) {
   const money = (v: any) =>
     '¥' + Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const row = (label: string, value: string) =>
-    m('div', { style: 'display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid #f3f4f6;' }, [
-      m('span', { style: 'color:#6b7280;' }, label),
+    m('div', { style: 'display:flex; justify-content:space-between; gap:12px; padding:6px 0; border-bottom:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent);' }, [
+      m('span', { style: 'color:var(--muted-color);' }, label),
       m('span', { style: 'text-align:right;' }, value),
     ]);
   const role = h.role ? ROLE_LABELS[h.role] || h.role : null;
   const status = h.status ? MEMBERSHIP_STATUS_LABELS[h.status] : null;
   const source = h.source_type ? SOURCE_LABELS[h.source_type] : null;
-  return m('div.HooeyHouseCard', { style: 'border:1px solid #99d5db; border-radius:8px; padding:14px; background:#f0fbfc; font-size:16px;' }, [
+  return m('div.HooeyHouseCard', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:14px; background:var(--control-bg); font-size:16px;' }, [
     m('div', { style: 'display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px; align-items:baseline;' }, [
       m('strong', { style: 'font-size:18px;' }, `${h.community}${h.building}${h.unit}${h.room_no}`),
       h.layout_name ? m('span', { style: 'background:#0e7c86; color:#fff; border-radius:12px; padding:2px 10px; font-size:14px;' }, h.layout_name) : null,
     ]),
     total > 0
       ? m('div', { style: 'margin:10px 0;' }, [
-          m('div', { style: 'color:#6b7280; font-size:14px;' }, '销售总价'),
-          m('div', { style: 'font-size:26px; font-weight:bold; color:#0b5560;' }, money(total)),
-          m('div', { style: 'color:#6b7280; font-size:14px;' }, `约 ${(total / 10000).toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 万元`),
+          m('div', { style: 'color:var(--muted-color); font-size:14px;' }, '销售总价'),
+          m('div', { style: 'font-size:26px; font-weight:bold; color:color-mix(in srgb, var(--primary-color) 55%, var(--text-color));' }, money(total)),
+          m('div', { style: 'color:var(--muted-color); font-size:14px;' }, `约 ${(total / 10000).toLocaleString('zh-CN', { maximumFractionDigits: 2 })} 万元`),
         ])
       : null,
     Number(h.unit_price) > 0 ? row('单价', money(h.unit_price) + '/㎡') : null,
@@ -97,9 +97,9 @@ const INPUT_STYLE: Record<string, string> = {
   width: '100%',
   boxSizing: 'border-box',
   fontSize: '16px',
-  color: '#111827',
-  backgroundColor: '#ffffff',
-  border: '1px solid #cbd5e1',
+  color: 'var(--text-color)',
+  backgroundColor: 'var(--body-bg)',
+  border: '1px solid color-mix(in srgb, var(--muted-color) 35%, transparent)',
   borderRadius: '6px',
   padding: '10px 12px',
 };
@@ -110,9 +110,9 @@ const INPUT_STYLE: Record<string, string> = {
 const SELECT_STYLE: Record<string, string> = {
   width: '100%',
   boxSizing: 'border-box',
-  color: '#111827',
-  backgroundColor: '#ffffff',
-  border: '1px solid #cbd5e1',
+  color: 'var(--text-color)',
+  backgroundColor: 'var(--body-bg)',
+  border: '1px solid color-mix(in srgb, var(--muted-color) 35%, transparent)',
   borderRadius: '6px',
   height: '48px',
   padding: '0 36px 0 12px',
@@ -484,10 +484,10 @@ class HouseLoanSection extends Component {
   viewForm() {
     const f = this.form;
     const amounts = formAmounts(f);
-    return m('div.HooeyLoan-form', { style: 'border:1px solid #e5e7eb; border-radius:8px; padding:12px; margin-top:10px;' }, [
+    return m('div.HooeyLoan-form', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:12px; margin-top:10px;' }, [
       m('h4', { style: 'font-size:16px; margin:0 0 10px;' }, this.editingId ? '编辑贷款方案' : '新建贷款方案'),
       this.feed
-        ? m('p', { style: 'font-size:14px; color:#6b7280; margin:0 0 10px;' }, [
+        ? m('p', { style: 'font-size:14px; color:var(--muted-color); margin:0 0 10px;' }, [
             '参考利率：LPR 5年期 ',
             fmtRate(this.feed.lpr_5y ? this.feed.lpr_5y.rate : null),
             ' · 商贷 ',
@@ -513,7 +513,7 @@ class HouseLoanSection extends Component {
       f.loan_mode === 'combined'
         ? m('div', [
             this.field('公积金贷款额（元，不填默认 70 万封顶）', this.textInput('gjj_amount', { type: 'number', step: '10000', min: '0' })),
-            m('p', { style: 'font-size:14px; color:#6b7280; margin:0 0 10px;' }, `组合分配：商贷 ${fmtMoney(amounts.commercial)} · 公积金 ${fmtMoney(amounts.gjj)}`),
+            m('p', { style: 'font-size:14px; color:var(--muted-color); margin:0 0 10px;' }, `组合分配：商贷 ${fmtMoney(amounts.commercial)} · 公积金 ${fmtMoney(amounts.gjj)}`),
           ])
         : null,
       this.field('贷款期限（月，最长 684）', this.textInput('term_months', { type: 'number', min: '1', max: '684' })),
@@ -522,7 +522,7 @@ class HouseLoanSection extends Component {
         ['equal_principal', '等额本金'],
       ])),
       this.field('首次还款日', this.textInput('first_repayment_date', { type: 'date' })),
-      this.formError ? m('p', { style: 'color:#dc2626; font-size:16px;' }, this.formError) : null,
+      this.formError ? m('p', { style: 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-size:16px;' }, this.formError) : null,
       m('div', { style: 'display:flex; flex-wrap:wrap; gap:8px;' }, [
         m('button.Button.Button--primary', { type: 'button', disabled: this.formBusy, onclick: () => this.submitForm() }, this.formBusy ? '保存中…' : '保存方案'),
         m('button.Button', { type: 'button', onclick: () => { this.formOpen = false; } }, '取消'),
@@ -550,7 +550,7 @@ class HouseLoanSection extends Component {
         : null,
       m('div', `共 ${s.count} 期${s.end_date ? '，至 ' + s.end_date : ''}`),
       next
-        ? m('div', { style: days !== null && days <= 7 ? 'color:#dc2626; font-weight:bold;' : '' }, [
+        ? m('div', { style: days !== null && days <= 7 ? 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-weight:bold;' : '' }, [
             `下次还款：${next.date}（第 ${next.n} 期）${fmtMoney(next.payment)}`,
             days !== null && days <= 7 ? (days === 0 ? ' · 今天到期' : ` · ${days} 天内到期`) : '',
           ])
@@ -564,7 +564,7 @@ class HouseLoanSection extends Component {
     const plan = d.plan;
     const s = d.summary;
     const sched = s.schedule;
-    return m('div.HooeyLoan-detail', { style: 'border:1px solid #e5e7eb; border-radius:8px; padding:12px; margin-top:10px;' }, [
+    return m('div.HooeyLoan-detail', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:12px; margin-top:10px;' }, [
       m('h4', { style: 'font-size:16px; margin:0 0 10px;' }, '方案详情'),
       this.viewSummary({ method: plan.method, total_price: plan.total_price, loan_total: plan.loan_total, summary: { ...s, next: s.next } }),
       d.base
@@ -573,7 +573,7 @@ class HouseLoanSection extends Component {
       m('h5', { style: 'font-size:16px; margin:16px 0 8px;' }, '提前还款试算'),
       d.early.length
         ? m('ul', { style: 'list-style:none; padding:0; margin:0 0 10px;' }, d.early.map((e: any) =>
-            m('li', { style: 'display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #f3f4f6; font-size:16px;' }, [
+            m('li', { style: 'display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); font-size:16px;' }, [
               m('span', `${e.repay_date} · ${fmtMoney(e.amount)} · ${EARLY_MODE_LABELS[e.mode] || e.mode}`),
               m('button.Button.Button--link', { type: 'button', onclick: () => this.deleteTrial('early', e.id) }, '删除'),
             ])))
@@ -605,7 +605,7 @@ class HouseLoanSection extends Component {
         m('h5', { style: 'font-size:16px; margin:16px 0 8px;' }, '商转公试算'),
         d.conversions.length
           ? m('ul', { style: 'list-style:none; padding:0; margin:0 0 10px;' }, d.conversions.map((c: any) =>
-              m('li', { style: 'display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #f3f4f6; font-size:16px;' }, [
+              m('li', { style: 'display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); font-size:16px;' }, [
                 m('span', `${c.convert_date} · ${fmtMoney(c.amount)} · 公积金利率 ${fmtRate(c.gjj_rate)}`),
                 m('button.Button.Button--link', { type: 'button', onclick: () => this.deleteTrial('conv', c.id) }, '删除'),
               ])))
@@ -631,7 +631,7 @@ class HouseLoanSection extends Component {
       m('h5', { style: 'font-size:16px; margin:16px 0 8px;' }, '利率历史'),
       d.rate_changes.length
         ? m('ul', { style: 'list-style:none; padding:0; margin:0 0 10px;' }, d.rate_changes.map((r: any) =>
-            m('li', { style: 'display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid #f3f4f6; font-size:16px;' }, [
+            m('li', { style: 'display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); font-size:16px;' }, [
               m('span', `${r.effective_date} 起 · ${r.part_key === 'commercial' ? '商贷' : '公积金'} → ${fmtRate(r.new_rate)}${r.is_auto ? '（自动）' : ''}`),
               m('button.Button.Button--link', { type: 'button', onclick: () => this.deleteTrial('rate', r.id) }, '删除'),
             ])))
@@ -655,7 +655,7 @@ class HouseLoanSection extends Component {
         })),
         m('button.Button.Button--primary', { type: 'button', disabled: this.trialBusy === 'rate', onclick: () => this.addTrial('rate') }, this.trialBusy === 'rate' ? '添加中…' : '添加利率变动'),
       ]),
-      this.trialError ? m('p', { style: 'color:#dc2626; font-size:16px;' }, this.trialError) : null,
+      this.trialError ? m('p', { style: 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-size:16px;' }, this.trialError) : null,
       sched && sched.periods.length
         ? m('div', [
             m('button.Button', {
@@ -667,15 +667,15 @@ class HouseLoanSection extends Component {
               ? m('div', { style: 'overflow-x:auto; margin-top:8px;' }, [
                   m('table', { style: 'border-collapse:collapse; font-size:14px; white-space:nowrap;' }, [
                     m('thead', m('tr', ['期数', '还款日', '本金', '利息', '月供', '剩余本金'].map((h) =>
-                      m('th', { style: 'border:1px solid #e5e7eb; padding:6px 8px; text-align:left;' }, h)))),
+                      m('th', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding:6px 8px; text-align:left;' }, h)))),
                     m('tbody', sched.periods.map((p: any) =>
                       m('tr', [
-                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, p.n + (p.extra ? '（含提前还款 ' + fmtMoney(p.extra) + '）' : '') + (p.rate_changed ? '（利率调整）' : '')),
-                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, p.date || '—'),
-                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, fmtMoney(p.principal)),
-                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, fmtMoney(p.interest)),
-                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, fmtMoney(p.payment)),
-                        m('td', { style: 'border:1px solid #e5e7eb; padding:6px 8px;' }, fmtMoney(p.remaining)),
+                        m('td', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding:6px 8px;' }, p.n + (p.extra ? '（含提前还款 ' + fmtMoney(p.extra) + '）' : '') + (p.rate_changed ? '（利率调整）' : '')),
+                        m('td', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding:6px 8px;' }, p.date || '—'),
+                        m('td', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding:6px 8px;' }, fmtMoney(p.principal)),
+                        m('td', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding:6px 8px;' }, fmtMoney(p.interest)),
+                        m('td', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding:6px 8px;' }, fmtMoney(p.payment)),
+                        m('td', { style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding:6px 8px;' }, fmtMoney(p.remaining)),
                       ]))),
                   ]),
                 ])
@@ -689,15 +689,15 @@ class HouseLoanSection extends Component {
     return m('div.HooeyLoan', { style: 'margin-top:10px;' }, [
       m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '贷款方案'),
       this.loading ? m('p', { style: 'font-size:16px;' }, '加载中…') : null,
-      this.error ? m('p', { style: 'color:#dc2626; font-size:16px;' }, this.error) : null,
-      this.notice ? m('p', { style: 'font-size:16px; color:#15803d;' }, this.notice) : null,
+      this.error ? m('p', { style: 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-size:16px;' }, this.error) : null,
+      this.notice ? m('p', { style: 'font-size:16px; color:color-mix(in srgb, #15803d 60%, var(--text-color));' }, this.notice) : null,
       !this.loading && !this.error
         ? m('div', [
             this.plans.map((plan: any) =>
-              m('div.HooeyLoan-plan', { key: plan.id, style: 'border:1px solid #e5e7eb; border-radius:8px; padding:12px; margin-bottom:10px;' }, [
+              m('div.HooeyLoan-plan', { key: plan.id, style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:12px; margin-bottom:10px;' }, [
                 m('div', { style: 'font-size:16px; font-weight:bold; margin-bottom:6px;' }, [
                   plan.name,
-                  m('span', { style: 'font-weight:normal; color:#6b7280;' }, ` · ${LOAN_MODE_LABELS[plan.loan_mode] || plan.loan_mode} · ${METHOD_LABELS[plan.method] || plan.method} · ${fmtMoney(plan.loan_total)} · ${plan.term_months} 个月`),
+                  m('span', { style: 'font-weight:normal; color:var(--muted-color);' }, ` · ${LOAN_MODE_LABELS[plan.loan_mode] || plan.loan_mode} · ${METHOD_LABELS[plan.method] || plan.method} · ${fmtMoney(plan.loan_total)} · ${plan.term_months} 个月`),
                 ]),
                 this.viewSummary(plan),
                 m('div', { style: 'display:flex; flex-wrap:wrap; gap:8px; margin-top:8px;' }, [
@@ -720,11 +720,11 @@ class HouseLoanSection extends Component {
 // Card shell matching the election pages: white card inside the
 // Flarum .container, so standalone plugin pages are not bare.
 const CARD_STYLE: Record<string, string> = {
-  border: '1px solid #e2e8f0',
+  border: '1px solid color-mix(in srgb, var(--muted-color) 35%, transparent)',
   borderRadius: '8px',
   padding: '12px',
   marginBottom: '12px',
-  backgroundColor: '#ffffff',
+  backgroundColor: 'var(--body-bg)',
 };
 
 
@@ -835,11 +835,11 @@ class CorrectionSection extends Component {
   }
 
   view() {
-    return m('div.HooeyCorrection', { style: 'margin-top:24px; border-top:1px solid #e5e7eb; padding-top:16px;' }, [
+    return m('div.HooeyCorrection', { style: 'margin-top:24px; border-top:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding-top:16px;' }, [
       m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '认证纠错'),
-      m('p', { style: 'font-size:14px; color:#6b7280;' }, '认证房屋有误时，在这里申请纠正到正确房屋，管理员审核通过后生效。'),
-      this.notice ? m('p', { style: 'color:#15803d; font-size:16px;' }, this.notice) : null,
-      this.error ? m('p', { style: 'color:#dc2626; font-size:16px;' }, this.error) : null,
+      m('p', { style: 'font-size:14px; color:var(--muted-color);' }, '认证房屋有误时，在这里申请纠正到正确房屋，管理员审核通过后生效。'),
+      this.notice ? m('p', { style: 'color:color-mix(in srgb, #15803d 60%, var(--text-color)); font-size:16px;' }, this.notice) : null,
+      this.error ? m('p', { style: 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-size:16px;' }, this.error) : null,
       this.houses.length
         ? m('div', { style: 'margin-bottom:10px;' }, [
             m('label', { style: 'display:block; font-size:16px; margin-bottom:4px;' }, '当前认证房屋（可选，审核通过后将移除该认证）'),
@@ -876,7 +876,7 @@ class CorrectionSection extends Component {
         this.results.length
           ? m(
               'ul',
-              { style: 'list-style:none; padding:0; margin:4px 0 0; border:1px solid #ddd; max-height:200px; overflow:auto;' },
+              { style: 'list-style:none; padding:0; margin:4px 0 0; border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); max-height:200px; overflow:auto;' },
               this.results.map((h: any) =>
                 m(
                   'li',
@@ -918,9 +918,9 @@ class CorrectionSection extends Component {
           ? m('div', { style: 'margin-top:16px;' }, [
               m('h4', { style: 'font-size:16px; margin:0 0 8px;' }, '我的纠错申请'),
               ...this.items.map((c: any) =>
-                m('div', { key: c.id, style: 'border:1px solid #e5e7eb; border-radius:8px; padding:10px; margin-bottom:8px; font-size:16px;' }, [
+                m('div', { key: c.id, style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:10px; margin-bottom:8px; font-size:16px;' }, [
                   m('div', `${c.current_residence ? c.current_residence.label + ' → ' : ''}${c.requested_residence ? c.requested_residence.label : ''} · ${CORRECTION_STATUS_LABELS[c.status] || c.status}`),
-                  m('div', { style: 'color:#6b7280; font-size:14px;' }, c.reason + (c.review_note ? `（审核备注：${c.review_note}）` : '')),
+                  m('div', { style: 'color:var(--muted-color); font-size:14px;' }, c.reason + (c.review_note ? `（审核备注：${c.review_note}）` : '')),
                 ])
               ),
             ])
@@ -1239,7 +1239,7 @@ class MyHousesSection extends Component {
         this.residenceResults && this.residenceResults.length
           ? m(
               'ul.HooeyResidenceSearch-results',
-              { style: 'list-style:none; padding:0; margin:4px 0 0; border:1px solid #ddd; max-height:200px; overflow:auto;' },
+              { style: 'list-style:none; padding:0; margin:4px 0 0; border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); max-height:200px; overflow:auto;' },
               this.residenceResults.map((h: any) =>
                 m(
                   'li',
