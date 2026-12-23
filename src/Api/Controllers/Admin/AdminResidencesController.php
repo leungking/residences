@@ -69,8 +69,10 @@ class AdminResidencesController implements RequestHandlerInterface
 
         $total = (clone $builder)->count();
 
-        $rows = $builder->orderBy('community')->orderBy('building')
-            ->orderBy('unit')->orderBy('room_no')
+        $rows = $builder->orderBy('community')
+            ->orderByRaw('CAST(building AS UNSIGNED)')
+            ->orderByRaw("FIELD(unit, '一单元','二单元','三单元','四单元','五单元','六单元','七单元','八单元','九单元','十单元')")
+            ->orderByRaw('CAST(room_no AS UNSIGNED)')
             ->offset(($page - 1) * $perPage)->limit($perPage)->get();
 
         $ids = $rows->pluck('id')->all();

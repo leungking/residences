@@ -33,6 +33,10 @@ class HouseLoginController implements RequestHandlerInterface
         $body = $request->getParsedBody() ?: [];
         $identification = trim((string) ($body['identification'] ?? ''));
         $password = (string) ($body['password'] ?? '');
+        // Candidate pick (2026-12-23): the member chosen from the
+        // room-number candidate list; password is then checked
+        // only against members with that nickname.
+        $nickname = trim((string) ($body['nickname'] ?? ''));
 
         if ($this->throttled($request, $identification)) {
             return $this->fail(429);
@@ -55,6 +59,9 @@ class HouseLoginController implements RequestHandlerInterface
             ->pluck('user_id');
 
         foreach (User::query()->whereIn('id', $userIds)->get() as $user) {
+            if ($nickname !== '' && $user->display_name !== $nickname) {
+                continue;
+            }
             if ($user->checkPassword($password)) {
                 return new JsonResponse(['data' => [
                     'username' => $user->username,

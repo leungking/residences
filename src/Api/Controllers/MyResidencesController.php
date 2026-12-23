@@ -24,7 +24,19 @@ class MyResidencesController implements RequestHandlerInterface
         $memberships = ResidenceMembership::where('user_id', $actor->id)
             ->with('residence')
             ->orderBy('id')
-            ->get();
+            ->get()
+            // Natural order: building -> unit (Chinese numerals) -> room.
+            ->sortBy(function ($membership) {
+                $r = $membership->residence;
+                if (! $r) {
+                    return '999999999999';
+                }
+                $units = ['一' => 1, '二' => 2, '三' => 3, '四' => 4, '五' => 5,
+                    '六' => 6, '七' => 7, '八' => 8, '九' => 9, '十' => 10];
+                $unitNo = $units[mb_substr((string) $r->unit, 0, 1)] ?? 99;
+
+                return sprintf('%04d%02d%06d', (int) $r->building, $unitNo, (int) $r->room_no);
+            })->values();
 
         $data = [];
 

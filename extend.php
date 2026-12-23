@@ -18,6 +18,7 @@ use Hooey\Residences\Api\Controllers\Admin\AdminSettingsController;
 use Hooey\Residences\Api\Controllers\MyResidencesController;
 use Hooey\Residences\Api\Controllers\ResidenceCorrectionsController;
 use Hooey\Residences\Api\Controllers\SearchResidencesController;
+use Hooey\Residences\Api\Controllers\HouseCandidatesController;
 use Hooey\Residences\Api\Controllers\HouseLoginController;
 use Hooey\Residences\Api\Controllers\InviteLookupController;
 use Hooey\Residences\Console\GenerateInvitesCommand;
@@ -59,6 +60,7 @@ return [
         ->get('/hooey/residences/search', 'hooey.residences.search', SearchResidencesController::class)
         ->post('/hooey/invite/lookup', 'hooey.invite.lookup', InviteLookupController::class)
         ->post('/hooey/house-login', 'hooey.house-login', HouseLoginController::class)
+        ->post('/hooey/house-candidates', 'hooey.house-candidates', HouseCandidatesController::class)
         ->post('/hooey/residence-corrections', 'hooey.residence-corrections.store', ResidenceCorrectionsController::class)
         ->get('/hooey/my-residence-corrections', 'hooey.my-residence-corrections', ResidenceCorrectionsController::class)
         ->get('/hooey/admin/residences', 'hooey.admin.residences', AdminResidencesController::class)

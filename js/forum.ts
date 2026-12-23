@@ -1265,7 +1265,7 @@ class MyHousesSection extends Component {
             m('input.FormControl', {
               name: 'residence_search',
               type: 'text',
-              placeholder: '输入房号搜索，如 2907',
+              placeholder: '输入房号搜索，如 xxxx',
               'aria-label': '搜索房屋',
               autocomplete: 'off',
               disabled: this.loading,
@@ -1352,31 +1352,119 @@ class MyHousesSection extends Component {
 
   flarum.reg.onLoad('core', 'forum/components/SignUpModal', patchSignUpModal);
 
-  // House-number login: identification may be a house address
-  // (42栋三单元2907 / 42-3-2907). We resolve it server-side
-  // (password checked against that house's members) and then run
-  // the normal core login with the matched username, so the
-  // session/nickname behaviour is exactly core's.
+  // House-number login (user design 2026-12-23): one account box.
+  // Type a room number (xxxx) or a full house address and the
+  // associated houses + nicknames appear below to pick from; then
+  // enter the password. Username/email login is untouched. The
+  // pick is resolved server-side (password checked against that
+  // house's members) and the normal core login runs with the
+  // matched username, so session/nickname behaviour is core's.
   const housePattern = /^\s*(深铁璟城)?\s*\d{1,3}\s*(栋\s*[一二两三四五六七八九十\d]{1,3}\s*单元|[-_\/]\d{1,2}[-_\/])\s*\d{3,5}\s*号?\s*$/;
+  const roomPattern = /^\d{3,5}$/;
   const patchLogInModal = (LogInModal: any) => {
     const proto: any = LogInModal.prototype;
     const origOnsubmit = proto.onsubmit;
     const origFields = proto.fields;
+
+    const lookupCandidates = (modal: any) => {
+      const identification = (modal.identification() || '').trim();
+      if (!roomPattern.test(identification) && !housePattern.test(identification)) {
+        modal.houseCandidates = null;
+        modal.housePick = null;
+        m.redraw();
+        return;
+      }
+      (app as any)
+        .request({
+          method: 'POST',
+          url: '/api/hooey/house-candidates',
+          body: { identification },
+          errorHandler: () => {},
+        })
+        .then(
+          (res: any) => {
+            if ((modal.identification() || '').trim() !== identification) return;
+            modal.houseCandidates = res.data || [];
+            if (modal.houseCandidates.length === 1) modal.housePick = modal.houseCandidates[0];
+            m.redraw();
+          },
+          () => {
+            modal.houseCandidates = [];
+            m.redraw();
+          }
+        );
+    };
 
     proto.fields = function (this: any) {
       const items = origFields.call(this);
       const item = items.get('identification');
       const input = item && item.children && item.children[0];
       if (input && input.attrs) {
-        input.attrs.placeholder = '用户名 / 邮箱 / 房屋号';
-        input.attrs['aria-label'] = '用户名、邮箱或房屋号';
+        input.attrs.placeholder = '用户名 / 邮箱 / 房号';
+        input.attrs['aria-label'] = '用户名、邮箱或房号';
+        const origOninput = input.attrs.oninput;
+        input.attrs.oninput = (e: any) => {
+          if (origOninput) origOninput(e);
+          this.housePick = null;
+          this.houseCandidates = null;
+          if (this.houseTimer) clearTimeout(this.houseTimer);
+          this.houseTimer = setTimeout(() => lookupCandidates(this), 400);
+        };
+      }
+
+      const identification = (this.identification() || '').trim();
+      if (roomPattern.test(identification) || housePattern.test(identification)) {
+        items.add(
+          'hooey-house-candidates',
+          m('div.Form-group', [
+            m('label.label', '选择你的房屋和昵称'),
+            this.houseCandidates === null || this.houseCandidates === undefined
+              ? m('div.HooeyFieldNote', '正在查找这个房号关联的房屋…')
+              : this.houseCandidates.length
+                ? m(
+                    'div.HooeyHousePicker',
+                    this.houseCandidates.map((c: any) => {
+                      const picked =
+                        this.housePick &&
+                        this.housePick.building === c.building &&
+                        this.housePick.unit === c.unit &&
+                        this.housePick.room_no === c.room_no &&
+                        this.housePick.nickname === c.nickname;
+                      return m(
+                        'button.HooeyHousePicker-item',
+                        {
+                          type: 'button',
+                          className: picked ? 'is-selected' : '',
+                          onclick: () => {
+                            this.housePick = c;
+                            m.redraw();
+                          },
+                        },
+                        [
+                          m('span.HooeyHousePicker-room', `${c.building}${c.unit}${c.room_no}`),
+                          m('span.HooeyHousePicker-where', c.nickname),
+                          m('i.icon.fas.fa-check.HooeyHousePicker-check'),
+                        ]
+                      );
+                    })
+                  )
+                : m('div.HooeyFieldNote', '这个房号还没有认证账号，请用用户名或邮箱登录，或先注册认证。'),
+          ]),
+          25
+        );
       }
       return items;
     };
 
     proto.onsubmit = function (this: any, e: any) {
       const identification = (this.identification() || '').trim();
-      if (!housePattern.test(identification)) {
+      const pick = this.housePick;
+      if (!pick && !housePattern.test(identification)) {
+        if (roomPattern.test(identification)) {
+          e.preventDefault();
+          (app as any).alerts.show({ type: 'error' }, '请先在下方选择你的房屋和昵称。');
+          return;
+        }
         return origOnsubmit.call(this, e);
       }
       e.preventDefault();
@@ -1386,7 +1474,11 @@ class MyHousesSection extends Component {
         .request({
           method: 'POST',
           url: '/api/hooey/house-login',
-          body: { identification, password: this.password() },
+          body: {
+            identification: pick ? `${pick.building}${pick.unit}${pick.room_no}` : identification,
+            nickname: pick ? pick.nickname : '',
+            password: this.password(),
+          },
           errorHandler: () => {},
         })
         .then(

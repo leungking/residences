@@ -42,15 +42,63 @@ class SearchResidencesController implements RequestHandlerInterface
         $q = mb_substr($q, 0, 50);
         $like = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $q).'%';
 
-        $rows = Residence::query()
-            ->where(function ($query) use ($like) {
-                $query->where('community', 'like', $like)
+        $query = Residence::query();
+
+        // Parse combinations like 42栋三单元2908 / 42栋 3单元 / 三单元 /
+        // 42栋 / 2908 into building + unit + room conditions. Unit
+        // accepts Chinese or Arabic numerals; results stay in natural
+        // building -> unit -> room order below.
+        $rest = str_replace(['深铁璟城', ' ', '　'], '', $q);
+        $building = $unit = $room = null;
+        if (preg_match('/(\d+)栋/u', $rest, $m)) {
+            $building = $m[1].'栋';
+            $rest = str_replace($m[0], '', $rest);
+        }
+        if (preg_match('/([一二三四五六七八九十]|\d+)单元/u', $rest, $m)) {
+            $cn = ['1' => '一', '2' => '二', '3' => '三', '4' => '四', '5' => '五',
+                '6' => '六', '7' => '七', '8' => '八', '9' => '九', '10' => '十'];
+            $unit = ($cn[$m[1]] ?? $m[1]).'单元';
+            $rest = str_replace($m[0], '', $rest);
+        }
+        if (preg_match('/(\d{3,4})号?/u', $rest, $m)) {
+            $room = $m[1];
+            $rest = str_replace($m[0], '', $rest);
+        }
+
+        if ($building !== null || $unit !== null || $room !== null) {
+            if ($building !== null) {
+                $query->where('building', $building);
+            }
+            if ($unit !== null) {
+                $query->where('unit', $unit);
+            }
+            if ($room !== null) {
+                $query->where('room_no', 'like', $room.'%');
+            }
+            $rest = trim($rest, '栋单元号');
+            if ($rest !== '') {
+                $restLike = '%'.str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $rest).'%';
+                $query->where(function ($w) use ($restLike) {
+                    $w->where('community', 'like', $restLike)
+                        ->orWhere('building', 'like', $restLike)
+                        ->orWhere('unit', 'like', $restLike)
+                        ->orWhere('room_no', 'like', $restLike);
+                });
+            }
+        } else {
+            $query->where(function ($w) use ($like) {
+                $w->where('community', 'like', $like)
                     ->orWhere('building', 'like', $like)
                     ->orWhere('unit', 'like', $like)
                     ->orWhere('room_no', 'like', $like);
-            })
-            ->orderBy('community')->orderBy('building')
-            ->orderBy('unit')->orderBy('room_no')
+            });
+        }
+
+        $rows = $query
+            ->orderBy('community')
+            ->orderByRaw('CAST(building AS UNSIGNED)')
+            ->orderByRaw("FIELD(unit, '一单元','二单元','三单元','四单元','五单元','六单元','七单元','八单元','九单元','十单元')")
+            ->orderByRaw('CAST(room_no AS UNSIGNED)')
             ->limit(20)
             ->get(['id', 'community', 'building', 'unit', 'room_no']);
 
