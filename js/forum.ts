@@ -1374,6 +1374,13 @@ class MyHousesSection extends Component {
         m.redraw();
         return;
       }
+      modal.houseCache = modal.houseCache || {};
+      if (modal.houseCache[identification]) {
+        modal.houseCandidates = modal.houseCache[identification];
+        if (modal.houseCandidates.length === 1) modal.housePick = modal.houseCandidates[0];
+        m.redraw();
+        return;
+      }
       (app as any)
         .request({
           method: 'POST',
@@ -1383,6 +1390,7 @@ class MyHousesSection extends Component {
         })
         .then(
           (res: any) => {
+            modal.houseCache[identification] = res.data || [];
             if ((modal.identification() || '').trim() !== identification) return;
             modal.houseCandidates = res.data || [];
             if (modal.houseCandidates.length === 1) modal.housePick = modal.houseCandidates[0];
@@ -1408,7 +1416,7 @@ class MyHousesSection extends Component {
           this.housePick = null;
           this.houseCandidates = null;
           if (this.houseTimer) clearTimeout(this.houseTimer);
-          this.houseTimer = setTimeout(() => lookupCandidates(this), 400);
+          this.houseTimer = setTimeout(() => lookupCandidates(this), 150);
         };
       }
 

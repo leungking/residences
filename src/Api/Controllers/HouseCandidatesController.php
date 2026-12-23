@@ -40,6 +40,20 @@ class HouseCandidatesController implements RequestHandlerInterface
         $body = $request->getParsedBody() ?: [];
         $input = trim((string) ($body['identification'] ?? ''));
 
+        // Short server cache: candidates change only when a member
+        // certifies or renames, so 30s staleness is invisible and
+        // repeat lookups skip the database entirely.
+        $cacheKey = 'hooey-residences:house-candidates:data:'.hash('sha256', $input);
+        if ($this->cache !== null) {
+            try {
+                $cached = $this->cache->get($cacheKey);
+                if (is_array($cached)) {
+                    return new JsonResponse(['data' => $cached]);
+                }
+            } catch (\Throwable $e) {
+            }
+        }
+
         $query = Residence::query();
         $addr = HouseAddress::parse($input);
         if ($addr !== null) {
@@ -60,6 +74,7 @@ class HouseCandidatesController implements RequestHandlerInterface
             ->get(['id', 'building', 'unit', 'room_no']);
 
         if ($houses->isEmpty()) {
+            $this->store($cacheKey, []);
             return new JsonResponse(['data' => []]);
         }
 
@@ -86,7 +101,19 @@ class HouseCandidatesController implements RequestHandlerInterface
             }
         }
 
+        $this->store($cacheKey, $data);
         return new JsonResponse(['data' => $data]);
+    }
+
+    private function store(string $key, array $data): void
+    {
+        if ($this->cache === null) {
+            return;
+        }
+        try {
+            $this->cache->put($key, $data, 30);
+        } catch (\Throwable $e) {
+        }
     }
 
     private function throttled(ServerRequestInterface $request): bool
