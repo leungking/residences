@@ -1408,8 +1408,8 @@ class MyHousesSection extends Component {
       const item = items.get('identification');
       const input = item && item.children && item.children[0];
       if (input && input.attrs) {
-        input.attrs.placeholder = '用户名 / 邮箱 / 房号';
-        input.attrs['aria-label'] = '用户名、邮箱或房号';
+        input.attrs.placeholder = '昵称 / 邮箱 / 房号';
+        input.attrs['aria-label'] = '昵称、邮箱或房号';
         const origOninput = input.attrs.oninput;
         input.attrs.oninput = (e: any) => {
           if (origOninput) origOninput(e);
@@ -1473,7 +1473,37 @@ class MyHousesSection extends Component {
           (app as any).alerts.show({ type: 'error' }, '请先在下方选择你的房屋和昵称。');
           return;
         }
-        return origOnsubmit.call(this, e);
+        if (identification.includes('@')) {
+          return origOnsubmit.call(this, e);
+        }
+        // Nickname login: usernames are random backend identifiers,
+        // so resolve nickname + password to the account first, then
+        // run the normal core login. On failure fall through to the
+        // core login with the original input (admin username etc.).
+        e.preventDefault();
+        this.loading = true;
+        m.redraw();
+        (app as any)
+          .request({
+            method: 'POST',
+            url: '/api/hooey/nickname-login',
+            body: { nickname: identification, password: this.password() },
+            errorHandler: () => {},
+          })
+          .then(
+            (res: any) => {
+              const username = res && res.data && res.data.username;
+              if (!username) throw new Error('nickname-login failed');
+              this.identification(username);
+              this.loading = false;
+              origOnsubmit.call(this, e);
+            },
+            () => {
+              this.loading = false;
+              origOnsubmit.call(this, e);
+            }
+          );
+        return;
       }
       e.preventDefault();
       this.loading = true;
