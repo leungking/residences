@@ -57,3 +57,27 @@ php flarum cache:clear
 
 `GET /api/hooey/admin/residences/self-check`（管理员）：组解析结果、
 缺失的预期组、不安全映射、邀请码统计、认证人数与超上限房屋。
+
+## 注册/登录与主程序升级
+
+注册/登录的全部自研改动都在本扩展内（邀请码带房屋、房号候选、
+昵称/邮箱/房号登录、注册弹窗字段），未改核心文件。依赖核心公开
+扩展点：`Extend\Frontend/Routes/Event/ApiResource/Settings`、
+`User\Event\Registered/Saving`、前端 `flarum.reg.onLoad` 懒加载
+`SignUpModal`/`LogInModal` 后用 `extend()` 补丁其原型。随机用户名
+与唯一昵称用官方 nicknames 扩展设置
+（`random_username=1`、`unique=1`、`set_on_registration=0`），
+不是自研逻辑。`composer.json` 约束 `flarum/core ^2.1`：2.x 内
+小版本升级可直接走下面流程；大版本（如 3.0）需先把约束放宽并
+回归弹窗补丁（懒加载组件名/字段结构是最可能变化的点）。
+
+升级流程：
+
+1. 全站备份（数据库 + `composer.json/lock` + `extend.php` + `storage`）。
+2. `composer update flarum/core -W`（连带官方扩展一起升）。
+3. `php flarum migrate && php flarum cache:clear`。
+4. 回归：注册弹窗只有邮箱/邀请码/房屋/密码、填邀请码带出房屋、
+   填房号出候选且精确匹配、昵称/邮箱/房号登录、改昵称后新昵称
+   登录、我的房屋与认证纠错、失败任务为 0。
+5. 异常则恢复备份的 `composer.json/lock` 后 `composer install`
+   并还原数据库。
