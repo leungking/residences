@@ -44,11 +44,13 @@ class SearchResidencesController implements RequestHandlerInterface
 
         $query = Residence::query();
 
-        // Parse combinations like 42栋三单元2908 / 42栋 3单元 / 三单元 /
-        // 42栋 / 2908 into building + unit + room conditions. Unit
+        // Parse combinations like x栋x单元xxxx / x栋 3单元 / 三单元 /
+        // x栋 / xxxx into building + unit + room conditions. Unit
         // accepts Chinese or Arabic numerals; results stay in natural
         // building -> unit -> room order below.
-        $rest = str_replace(['深铁璟城', ' ', '　'], '', $q);
+        $rest = str_replace([' ', '　'], '', $q);
+        // Drop an optional community-name prefix (keep a leading unit).
+        $rest = preg_replace('/^(?:(?![一二三四五六七八九十]单元)[^\d])+/u', '', $rest);
         $building = $unit = $room = null;
         if (preg_match('/(\d+)栋/u', $rest, $m)) {
             $building = $m[1].'栋';

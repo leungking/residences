@@ -4,8 +4,8 @@ namespace Hooey\Residences;
 
 /**
  * Tolerant house-address parsing for house-number login.
- * Accepts e.g. 42栋三单元2907 / 42栋3单元2907 / 42-3-2907 /
- * 深铁璟城42栋三单元2907号. Building and unit are required:
+ * Accepts e.g. x栋x单元xxxx / x栋3单元xxxx / x-3-xxxx, with an
+ * optional community-name prefix. Building and unit are required:
  * a bare room number matches many houses and is never accepted.
  */
 class HouseAddress
@@ -19,7 +19,9 @@ class HouseAddress
     public static function parse(string $input): ?array
     {
         $s = preg_replace('/\s+/u', '', trim($input));
-        $s = str_replace(['深铁璟城', '璟城', '号房', '房号'], '', $s);
+        $s = str_replace(['号房', '房号'], '', $s);
+        // Drop an optional community-name prefix before the building no.
+        $s = preg_replace('/^[^\d]+(?=\d)/u', '', $s);
         $s = rtrim($s, '号室');
 
         if (preg_match('/^(\d{1,3})栋?([一二两三四五六七八九十\d]{1,3})单元(\d{3,5})$/u', $s, $m)

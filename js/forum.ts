@@ -1359,7 +1359,7 @@ class MyHousesSection extends Component {
   // pick is resolved server-side (password checked against that
   // house's members) and the normal core login runs with the
   // matched username, so session/nickname behaviour is core's.
-  const housePattern = /^\s*(深铁璟城)?\s*\d{1,3}\s*(栋\s*[一二两三四五六七八九十\d]{1,3}\s*单元|[-_\/]\d{1,2}[-_\/])\s*\d{3,5}\s*号?\s*$/;
+  const housePattern = /^\s*[一-鿿]*\s*\d{1,3}\s*(栋\s*[一二两三四五六七八九十\d]{1,3}\s*单元|[-_\/]\d{1,2}[-_\/])\s*\d{3,5}\s*号?\s*$/;
   const roomPattern = /^\d{3,5}$/;
   const patchLogInModal = (LogInModal: any) => {
     const proto: any = LogInModal.prototype;
