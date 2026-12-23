@@ -38,7 +38,7 @@ class HouseCandidatesController implements RequestHandlerInterface
         }
 
         $body = $request->getParsedBody() ?: [];
-        $input = trim((string) ($body['identification'] ?? ''));
+        $input = trim((string) ($body['identification'] ?? ($request->getQueryParams()['identification'] ?? '')));
 
         // Short server cache: candidates change only when a member
         // certifies or renames, so 30s staleness is invisible and

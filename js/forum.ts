@@ -1231,6 +1231,11 @@ class MyHousesSection extends Component {
 
     proto.fields = function (this: any) {
       const items = origFields.call(this);
+      // Usernames are random backend identifiers and nicknames are
+      // set after registration: neither field belongs on sign-up.
+      // (Do not rely on extension patch order to remove them.)
+      try { items.remove('username'); } catch (e) {}
+      try { items.remove('nickname'); } catch (e) {}
 
       items.add(
         'hooey-invite',
@@ -1365,6 +1370,8 @@ class MyHousesSection extends Component {
 
     proto.submitData = function (this: any) {
       const data = origSubmitData.call(this);
+      delete data.username;
+      delete data.nickname;
       if (this.inviteCode) data.invite_code = this.inviteCode;
       if (this.residenceId) data.residence_id = this.residenceId;
       return data;
@@ -1392,6 +1399,7 @@ class MyHousesSection extends Component {
       if (!roomPattern.test(identification) && !housePattern.test(identification)) {
         modal.houseCandidates = null;
         modal.housePick = null;
+        modal.houseFetching = null;
         m.redraw();
         return;
       }
@@ -1402,22 +1410,34 @@ class MyHousesSection extends Component {
         m.redraw();
         return;
       }
+      if (modal.houseFetching === identification) return;
+      modal.houseFetching = identification;
+      // Never leave the modal stuck on "searching": if the request
+      // has not settled in 4s, show the empty-state prompt instead.
+      setTimeout(() => {
+        if (modal.houseFetching === identification && (modal.houseCandidates === null || modal.houseCandidates === undefined)) {
+          modal.houseFetching = null;
+          modal.houseCandidates = [];
+          m.redraw();
+        }
+      }, 4000);
       (app as any)
         .request({
-          method: 'POST',
-          url: '/api/hooey/house-candidates',
-          body: { identification },
+          method: 'GET',
+          url: '/api/hooey/house-candidates?identification=' + encodeURIComponent(identification),
           errorHandler: () => {},
         })
         .then(
           (res: any) => {
             modal.houseCache[identification] = res.data || [];
+            if (modal.houseFetching === identification) modal.houseFetching = null;
             if ((modal.identification() || '').trim() !== identification) return;
             modal.houseCandidates = res.data || [];
             if (modal.houseCandidates.length === 1) modal.housePick = modal.houseCandidates[0];
             m.redraw();
           },
           () => {
+            if (modal.houseFetching === identification) modal.houseFetching = null;
             modal.houseCandidates = [];
             m.redraw();
           }
@@ -1437,12 +1457,23 @@ class MyHousesSection extends Component {
           this.housePick = null;
           this.houseCandidates = null;
           if (this.houseTimer) clearTimeout(this.houseTimer);
-          this.houseTimer = setTimeout(() => lookupCandidates(this), 150);
+          this.houseTimer = setTimeout(() => lookupCandidates(this), 60);
         };
       }
 
       const identification = (this.identification() || '').trim();
       if (roomPattern.test(identification) || housePattern.test(identification)) {
+        // Fallback trigger: some input paths (autofill, IME, paste)
+        // may not fire the patched oninput; if we are showing the
+        // searching state without a request in flight, start one.
+        if (
+          (this.houseCandidates === null || this.houseCandidates === undefined) &&
+          this.houseFetching !== identification &&
+          !(this.houseCache && this.houseCache[identification])
+        ) {
+          const modal = this;
+          setTimeout(() => lookupCandidates(modal), 0);
+        }
         items.add(
           'hooey-house-candidates',
           m('div.Form-group', [
