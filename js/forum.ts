@@ -1173,112 +1173,239 @@ class MyHousesSection extends Component {
     const origFields = proto.fields;
     const origSubmitData = proto.submitData;
 
-    proto.fields = function (this: any) {
-    const items = origFields.call(this);
-
-    items.add(
-      'hooey-invite',
-      m('div.Form-group', [
-        m('label.label', '邀请码'),
-        m('input.FormControl', {
-          name: 'invite_code',
-          type: 'text',
-          placeholder: '邀请码',
-          'aria-label': '邀请码',
-          disabled: this.loading,
-          oninput: (e: any) => {
-            this.inviteCode = e.target.value;
-          },
-        }),
-      ]),
-      15
-    );
-
-    items.add(
-      'hooey-residence',
-      m('div.Form-group', [
-        m('label.label', '房屋（须与邀请码绑定的房屋一致，可搜索选择）'),
-        m('input.FormControl', {
-          name: 'residence_search',
-          type: 'text',
-          placeholder: '搜索小区/楼栋/房号，如 41栋、1002',
-          'aria-label': '搜索房屋',
-          disabled: this.loading,
-          value: this.residenceQuery || '',
-          oninput: (e: any) => {
-            this.residenceQuery = e.target.value;
-            // A fresh query invalidates any previous selection.
-            this.residenceId = null;
-            this.residenceLabel = null;
-            const q = (this.residenceQuery || '').trim();
-            if (this.residenceSearchTimer) clearTimeout(this.residenceSearchTimer);
-            if (q.length < 2) {
-              this.residenceResults = [];
-              m.redraw();
-              return;
+    const lookupInvite = (modal: any) => {
+      const code = (modal.inviteCode || '').trim();
+      modal.inviteState = null;
+      if (code.length < 6) {
+        modal.boundHouse = null;
+        m.redraw();
+        return;
+      }
+      (app as any)
+        .request({ method: 'POST', url: '/api/hooey/invite/lookup', body: { invite_code: code } })
+        .then(
+          (res: any) => {
+            const data = res.data || {};
+            if ((modal.inviteCode || '').trim() !== code) return;
+            if (data.valid && data.residence) {
+              modal.boundHouse = data.residence;
+              modal.residenceId = data.residence.id;
+              modal.residenceLabel = data.residence.label;
+              modal.inviteState = 'bound';
+            } else if (data.valid) {
+              modal.boundHouse = null;
+              modal.inviteState = data.requires_residence ? 'search' : 'no-house';
+            } else {
+              modal.boundHouse = null;
+              modal.inviteState = 'invalid';
             }
-            this.residenceSearchTimer = setTimeout(() => {
-              (app as any)
-                .request({ method: 'GET', url: '/api/hooey/residences/search?q=' + encodeURIComponent(q) })
-                .then(
-                  (res: any) => {
-                    this.residenceResults = res.data || [];
-                    m.redraw();
-                  },
-                  () => {
-                    this.residenceResults = [];
-                    m.redraw();
-                  }
-                );
-            }, 300);
+            m.redraw();
           },
-        }),
-        this.residenceLabel
-          ? m('div', { style: 'margin-top:4px;' }, ['已选：', this.residenceLabel])
-          : null,
-        this.residenceResults && this.residenceResults.length
-          ? m(
-              'ul.HooeyResidenceSearch-results',
-              { style: 'list-style:none; padding:0; margin:4px 0 0; border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); max-height:200px; overflow:auto;' },
-              this.residenceResults.map((h: any) =>
-                m(
-                  'li',
-                  {
-                    style: 'padding:6px 8px; cursor:pointer;',
-                    onclick: () => {
-                      this.residenceId = h.id;
-                      this.residenceLabel = `${h.community}${h.building}${h.unit}${h.room_no}`;
-                      this.residenceQuery = this.residenceLabel;
-                      this.residenceResults = [];
-                      m.redraw();
-                    },
-                  },
-                  `${h.community}${h.building}${h.unit}${h.room_no}`
-                )
-              )
-            )
-          : null,
-      ]),
-      14
-    );
+          () => {
+            modal.inviteState = null;
+            m.redraw();
+          }
+        );
+    };
 
-    return items;
-  };
+    proto.fields = function (this: any) {
+      const items = origFields.call(this);
+
+      items.add(
+        'hooey-invite',
+        m('div.Form-group', [
+          m('label.label', '邀请码'),
+          m('input.FormControl', {
+            name: 'invite_code',
+            type: 'text',
+            placeholder: '粘贴邀请码，房屋会自动带出',
+            'aria-label': '邀请码',
+            autocomplete: 'off',
+            disabled: this.loading,
+            oninput: (e: any) => {
+              this.inviteCode = e.target.value;
+              this.boundHouse = null;
+              this.residenceId = null;
+              this.residenceLabel = null;
+              if (this.inviteTimer) clearTimeout(this.inviteTimer);
+              this.inviteTimer = setTimeout(() => lookupInvite(this), 450);
+            },
+          }),
+          this.inviteState === 'invalid'
+            ? m('div.HooeyFieldNote', '邀请码不正确或已失效，请核对后再填。')
+            : null,
+          this.inviteState === 'no-house'
+            ? m('div.HooeyFieldNote', '这个邀请码不用选房屋，直接注册即可。')
+            : null,
+        ]),
+        15
+      );
+
+      if (this.boundHouse) {
+        const h = this.boundHouse;
+        items.add(
+          'hooey-residence',
+          m('div.Form-group', [
+            m('label.label', '你的房屋'),
+            m('div.HooeyBoundHouse', [
+              m('i.icon.fas.fa-house.HooeyBoundHouse-icon'),
+              m('div', [
+                m('div.HooeyBoundHouse-label', `${h.building}${h.unit} · ${h.room_no}`),
+                m('div.HooeyBoundHouse-note', '已按邀请码自动填好，注册后完成认证'),
+              ]),
+            ]),
+          ]),
+          14
+        );
+      } else if (this.inviteState === 'search' || !this.inviteCode) {
+        items.add(
+          'hooey-residence',
+          m('div.Form-group', [
+            m('label.label', '房屋'),
+            m('input.FormControl', {
+              name: 'residence_search',
+              type: 'text',
+              placeholder: '输入房号搜索，如 2907',
+              'aria-label': '搜索房屋',
+              autocomplete: 'off',
+              disabled: this.loading,
+              value: this.residenceQuery || '',
+              oninput: (e: any) => {
+                this.residenceQuery = e.target.value;
+                this.residenceId = null;
+                this.residenceLabel = null;
+                const q = (this.residenceQuery || '').trim();
+                if (this.residenceSearchTimer) clearTimeout(this.residenceSearchTimer);
+                if (q.length < 2) {
+                  this.residenceResults = null;
+                  m.redraw();
+                  return;
+                }
+                this.residenceSearchTimer = setTimeout(() => {
+                  (app as any)
+                    .request({ method: 'GET', url: '/api/hooey/residences/search?q=' + encodeURIComponent(q) })
+                    .then(
+                      (res: any) => {
+                        this.residenceResults = res.data || [];
+                        m.redraw();
+                      },
+                      () => {
+                        this.residenceResults = [];
+                        m.redraw();
+                      }
+                    );
+                }, 300);
+              },
+            }),
+            this.residenceLabel
+              ? m('div.HooeyBoundHouse', [
+                  m('i.icon.fas.fa-house.HooeyBoundHouse-icon'),
+                  m('div', [
+                    m('div.HooeyBoundHouse-label', this.residenceLabel),
+                    m('div.HooeyBoundHouse-note', '已选，须与邀请码绑定的房屋一致'),
+                  ]),
+                ])
+              : null,
+            this.residenceResults
+              ? m(
+                  'div.HooeyHousePicker',
+                  this.residenceResults.length
+                    ? this.residenceResults.map((h: any) =>
+                        m(
+                          'button.HooeyHousePicker-item',
+                          {
+                            type: 'button',
+                            className: this.residenceId === h.id ? 'is-selected' : '',
+                            onclick: () => {
+                              this.residenceId = h.id;
+                              this.residenceLabel = `${h.building}${h.unit} · ${h.room_no}`;
+                              this.residenceQuery = `${h.building}${h.unit}${h.room_no}`;
+                              this.residenceResults = null;
+                              m.redraw();
+                            },
+                          },
+                          [
+                            m('span.HooeyHousePicker-room', h.room_no),
+                            m('span.HooeyHousePicker-where', `${h.building} ${h.unit}`),
+                            m('i.icon.fas.fa-check.HooeyHousePicker-check'),
+                          ]
+                        )
+                      )
+                    : m('div.HooeyHousePicker-empty', '没找到这个房号，检查一下楼栋和单元')
+                )
+              : null,
+          ]),
+          14
+        );
+      }
+
+      return items;
+    };
 
     proto.submitData = function (this: any) {
       const data = origSubmitData.call(this);
-
-      if (this.inviteCode) {
-        data.invite_code = this.inviteCode;
-      }
-
-      if (this.residenceId) {
-        data.residence_id = this.residenceId;
-      }
-
+      if (this.inviteCode) data.invite_code = this.inviteCode;
+      if (this.residenceId) data.residence_id = this.residenceId;
       return data;
     };
   };
 
   flarum.reg.onLoad('core', 'forum/components/SignUpModal', patchSignUpModal);
+
+  // House-number login: identification may be a house address
+  // (42栋三单元2907 / 42-3-2907). We resolve it server-side
+  // (password checked against that house's members) and then run
+  // the normal core login with the matched username, so the
+  // session/nickname behaviour is exactly core's.
+  const housePattern = /^\s*(深铁璟城)?\s*\d{1,3}\s*(栋\s*[一二两三四五六七八九十\d]{1,3}\s*单元|[-_\/]\d{1,2}[-_\/])\s*\d{3,5}\s*号?\s*$/;
+  const patchLogInModal = (LogInModal: any) => {
+    const proto: any = LogInModal.prototype;
+    const origOnsubmit = proto.onsubmit;
+    const origFields = proto.fields;
+
+    proto.fields = function (this: any) {
+      const items = origFields.call(this);
+      const item = items.get('identification');
+      const input = item && item.children && item.children[0];
+      if (input && input.attrs) {
+        input.attrs.placeholder = '用户名 / 邮箱 / 房屋号';
+        input.attrs['aria-label'] = '用户名、邮箱或房屋号';
+      }
+      return items;
+    };
+
+    proto.onsubmit = function (this: any, e: any) {
+      const identification = (this.identification() || '').trim();
+      if (!housePattern.test(identification)) {
+        return origOnsubmit.call(this, e);
+      }
+      e.preventDefault();
+      this.loading = true;
+      m.redraw();
+      (app as any)
+        .request({
+          method: 'POST',
+          url: '/api/hooey/house-login',
+          body: { identification, password: this.password() },
+          errorHandler: () => {},
+        })
+        .then(
+          (res: any) => {
+            const username = res && res.data && res.data.username;
+            if (!username) throw new Error('house-login failed');
+            this.identification(username);
+            this.loading = false;
+            origOnsubmit.call(this, e);
+          },
+          () => {
+            this.loading = false;
+            this.password('');
+            (app as any).alerts.show({ type: 'error' }, '房屋号或密码不正确。');
+            m.redraw();
+          }
+        );
+    };
+  };
+
+  flarum.reg.onLoad('core', 'forum/components/LogInModal', patchLogInModal);
 });
