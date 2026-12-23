@@ -1394,30 +1394,40 @@ class MyHousesSection extends Component {
     const origOnsubmit = proto.onsubmit;
     const origFields = proto.fields;
 
+    // Candidates are keyed to the exact identification they were
+    // fetched for (houseFor). Core's input uses bidi binding, which
+    // replaces any oninput we attach, so state is driven from
+    // fields() renders instead: whenever the typed value changes,
+    // the old pick/candidates are dropped immediately and a fresh
+    // lookup is scheduled. A candidate whose room number does not
+    // exactly match the typed room is never shown or auto-picked.
+    const exactCandidates = (identification: string, list: any[]) => {
+      const room = roomPattern.test(identification)
+        ? identification
+        : (identification.match(/(\d{3,5})\s*号?\s*$/) || [])[1];
+      if (!room) return [];
+      return (list || []).filter((c: any) => String(c.room_no) === room);
+    };
+
     const lookupCandidates = (modal: any) => {
       const identification = (modal.identification() || '').trim();
-      if (!roomPattern.test(identification) && !housePattern.test(identification)) {
-        modal.houseCandidates = null;
-        modal.housePick = null;
-        modal.houseFetching = null;
-        m.redraw();
-        return;
-      }
+      if (!roomPattern.test(identification) && !housePattern.test(identification)) return;
       modal.houseCache = modal.houseCache || {};
       if (modal.houseCache[identification]) {
-        modal.houseCandidates = modal.houseCache[identification];
-        if (modal.houseCandidates.length === 1) modal.housePick = modal.houseCandidates[0];
+        modal.houseFor = identification;
+        modal.houseCandidates = exactCandidates(identification, modal.houseCache[identification]);
+        modal.housePick = modal.houseCandidates.length === 1 ? modal.houseCandidates[0] : null;
         m.redraw();
         return;
       }
       if (modal.houseFetching === identification) return;
       modal.houseFetching = identification;
-      // Never leave the modal stuck on "searching": if the request
-      // has not settled in 4s, show the empty-state prompt instead.
       setTimeout(() => {
-        if (modal.houseFetching === identification && (modal.houseCandidates === null || modal.houseCandidates === undefined)) {
+        if (modal.houseFetching === identification && modal.houseFor !== identification) {
           modal.houseFetching = null;
+          modal.houseFor = identification;
           modal.houseCandidates = [];
+          modal.housePick = null;
           m.redraw();
         }
       }, 4000);
@@ -1432,13 +1442,17 @@ class MyHousesSection extends Component {
             modal.houseCache[identification] = res.data || [];
             if (modal.houseFetching === identification) modal.houseFetching = null;
             if ((modal.identification() || '').trim() !== identification) return;
-            modal.houseCandidates = res.data || [];
-            if (modal.houseCandidates.length === 1) modal.housePick = modal.houseCandidates[0];
+            modal.houseFor = identification;
+            modal.houseCandidates = exactCandidates(identification, res.data || []);
+            modal.housePick = modal.houseCandidates.length === 1 ? modal.houseCandidates[0] : null;
             m.redraw();
           },
           () => {
             if (modal.houseFetching === identification) modal.houseFetching = null;
+            if ((modal.identification() || '').trim() !== identification) return;
+            modal.houseFor = identification;
             modal.houseCandidates = [];
+            modal.housePick = null;
             m.redraw();
           }
         );
@@ -1451,39 +1465,36 @@ class MyHousesSection extends Component {
       if (input && input.attrs) {
         input.attrs.placeholder = '昵称 / 邮箱 / 房号';
         input.attrs['aria-label'] = '昵称、邮箱或房号';
-        const origOninput = input.attrs.oninput;
-        input.attrs.oninput = (e: any) => {
-          if (origOninput) origOninput(e);
-          this.housePick = null;
-          this.houseCandidates = null;
-          if (this.houseTimer) clearTimeout(this.houseTimer);
-          this.houseTimer = setTimeout(() => lookupCandidates(this), 60);
-        };
       }
 
       const identification = (this.identification() || '').trim();
-      if (roomPattern.test(identification) || housePattern.test(identification)) {
-        // Fallback trigger: some input paths (autofill, IME, paste)
-        // may not fire the patched oninput; if we are showing the
-        // searching state without a request in flight, start one.
-        if (
-          (this.houseCandidates === null || this.houseCandidates === undefined) &&
-          this.houseFetching !== identification &&
-          !(this.houseCache && this.houseCache[identification])
-        ) {
+      const isHouse = roomPattern.test(identification) || housePattern.test(identification);
+
+      if (this.houseSeen !== identification) {
+        this.houseSeen = identification;
+        this.housePick = null;
+        this.houseCandidates = null;
+        this.houseFor = null;
+        if (this.houseTimer) clearTimeout(this.houseTimer);
+        if (isHouse) {
           const modal = this;
-          setTimeout(() => lookupCandidates(modal), 0);
+          this.houseTimer = setTimeout(() => lookupCandidates(modal), 60);
         }
+      }
+
+      if (isHouse) {
+        const ready = this.houseFor === identification && Array.isArray(this.houseCandidates);
+        const list = ready ? exactCandidates(identification, this.houseCandidates) : [];
         items.add(
           'hooey-house-candidates',
           m('div.Form-group', [
             m('label.label', '选择你的房屋和昵称'),
-            this.houseCandidates === null || this.houseCandidates === undefined
+            !ready
               ? m('div.HooeyFieldNote', '正在查找这个房号关联的房屋…')
-              : this.houseCandidates.length
+              : list.length
                 ? m(
                     'div.HooeyHousePicker',
-                    this.houseCandidates.map((c: any) => {
+                    list.map((c: any) => {
                       const picked =
                         this.housePick &&
                         this.housePick.building === c.building &&
@@ -1508,7 +1519,7 @@ class MyHousesSection extends Component {
                       );
                     })
                   )
-                : m('div.HooeyFieldNote', '这个房号还没有认证账号，请用用户名或邮箱登录，或先注册认证。'),
+                : m('div.HooeyFieldNote', '这个房号还没有认证账号，请用昵称或邮箱登录，或先注册认证。'),
           ]),
           25
         );
@@ -1518,7 +1529,12 @@ class MyHousesSection extends Component {
 
     proto.onsubmit = function (this: any, e: any) {
       const identification = (this.identification() || '').trim();
-      const pick = this.housePick;
+      // A pick is only valid for the exact identification it was
+      // fetched for; anything else is treated as no pick.
+      const pick =
+        this.houseFor === identification && this.housePick && exactCandidates(identification, [this.housePick]).length
+          ? this.housePick
+          : null;
       if (!pick && !housePattern.test(identification)) {
         if (roomPattern.test(identification)) {
           e.preventDefault();

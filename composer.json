@@ -1,30 +1,30 @@
 {
-  "name": "leungking/residences",
-  "description": "Housing data, residence-bound invite-code registration and certification corrections for the community forum.",
-  "type": "flarum-extension",
-  "license": "MIT",
-  "version": "1.4.6",
-  "require": {
-    "php": "^8.3",
-    "flarum/core": "^2.1"
-  },
   "autoload": {
     "psr-4": {
       "Hooey\\Residences\\": "src/"
     }
   },
+  "description": "Housing data, residence-bound invite-code registration and certification corrections for the community forum.",
   "extra": {
     "flarum-extension": {
-      "title": "房屋与邀请码",
       "icon": {
-        "name": "fas fa-house",
         "backgroundColor": "#5b5bd6",
-        "color": "#ffffff"
+        "color": "#ffffff",
+        "name": "fas fa-house"
       },
       "optional-dependencies": [
         "leungking-poll-guard",
         "leungking-mortgage-calc"
-      ]
+      ],
+      "title": "房屋与邀请码"
     }
-  }
+  },
+  "license": "MIT",
+  "name": "leungking/residences",
+  "require": {
+    "flarum/core": "^2.1",
+    "php": "^8.3"
+  },
+  "type": "flarum-extension",
+  "version": "1.4.7"
 }
