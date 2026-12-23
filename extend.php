@@ -126,6 +126,12 @@ return [
         ->field('displayName', function ($field) {
             return $field->get(function (User $user, Context $context) {
                 $name = $user->display_name;
+                // Random backend usernames are never shown: until a
+                // nickname is set, the resident appears as 新邻居 and
+                // is guided to set one after login.
+                if (empty($user->nickname) && preg_match('/^user_[0-9a-f]{8}$/', (string) $user->username)) {
+                    $name = '新邻居';
+                }
                 if ($context->getActor()->isGuest() || $user->isAdmin()) {
                     // Admins are exempt from the 未认证 suffix
                     // (user instruction 2026-12-21).

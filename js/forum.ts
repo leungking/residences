@@ -1078,6 +1078,27 @@ class MyHousesSection extends Component {
 }
 
 (app as any).initializers.add('leungking-residences', () => {
+  // Guide residents who have not set a nickname yet (random backend
+  // username, shown as 新邻居) to set one; once per browser session.
+  try {
+    const me = (app as any).session && (app as any).session.user;
+    if (
+      me &&
+      /^user_[0-9a-f]{8}$/.test(me.username() || '') &&
+      (me.displayName() || '').includes('新邻居') &&
+      !sessionStorage.getItem('nickname-guide-shown')
+    ) {
+      sessionStorage.setItem('nickname-guide-shown', '1');
+      (app as any).alerts.show(
+        { type: 'info' },
+        m('span', [
+          '欢迎加入！给自己起个昵称吧，邻居们就认得你了。',
+          m('a', { href: '/settings', style: 'margin-left:8px; font-weight:bold;' }, '去设置昵称'),
+        ])
+      );
+    }
+  } catch (e) { /* never break boot */ }
+
   (app as any).routes['hooey.my-houses'] = {
     path: '/my-houses',
     component: MyHousesPage,
