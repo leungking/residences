@@ -4,6 +4,8 @@ namespace Hooey\Residences\Api\Controllers;
 
 use Flarum\Http\RequestUtil;
 use Flarum\User\Exception\PermissionDeniedException;
+use Carbon\Carbon;
+use Hooey\Residences\ActiveUser;
 use Hooey\Residences\InviteRedemption;
 use Hooey\Residences\ResidenceMembership;
 use Laminas\Diactoros\Response\JsonResponse;
@@ -39,6 +41,7 @@ class MyResidencesController implements RequestHandlerInterface
             })->values();
 
         $data = [];
+        $actorActive = ActiveUser::isActive($actor);
 
         foreach ($memberships as $membership) {
             $r = $membership->residence;
@@ -54,6 +57,11 @@ class MyResidencesController implements RequestHandlerInterface
                 $sourceType = $redemption->code->type;
             }
 
+            $membershipActive = $membership->status === 'active'
+                && ($membership->expires_at === null
+                    || $membership->expires_at->gt(Carbon::now()));
+            $priceVisible = $actorActive && $membershipActive;
+
             $data[] = [
                 'id' => (int) $r->id,
                 'community' => $r->community,
@@ -66,9 +74,11 @@ class MyResidencesController implements RequestHandlerInterface
                 'shared_area' => $r->shared_area,
                 // Own certified house only (actor-scoped above): sale
                 // price so /my-houses can show the total amount and
-                // /mortgage can prefill it. Never another user's house.
-                'unit_price' => $r->unit_price,
-                'sale_total_price' => $r->sale_total_price,
+                // /mortgage can prefill it. Never another user's house,
+                // and never once the membership is revoked/expired or
+                // the account itself is unconfirmed/suspended.
+                'unit_price' => $priceVisible ? $r->unit_price : null,
+                'sale_total_price' => $priceVisible ? $r->sale_total_price : null,
                 // Imported house status (e.g. 可认证) and when this
                 // membership was certified; own house only, as above.
                 'remark' => $r->remark,

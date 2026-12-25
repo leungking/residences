@@ -3,7 +3,8 @@
 namespace Hooey\Residences\Api\Controllers;
 
 use Flarum\User\User;
-use Illuminate\Contracts\Cache\Repository as CacheRepository;
+use Hooey\Residences\ActiveUser;
+use Hooey\Residences\LoginThrottle;
 use Laminas\Diactoros\Response\JsonResponse;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -15,14 +16,17 @@ use Psr\Http\Server\RequestHandlerInterface;
  * nickname. Checks the password against the account with that
  * nickname and, only on a correct password, returns its username so
  * the frontend completes the normal core login. Unknown nickname and
- * wrong password get the same generic 401. Throttled per IP +
- * nickname. Email/username login stays as core fallback.
+ * wrong password get the same generic 401.
+ *
+ * Throttling (LoginThrottle) keys on the resolved account id when
+ * the nickname exists, so case/spacing respellings share one
+ * counter, plus a per-IP total across both login resolvers;
+ * failures are recorded in core LoginThrottler's counters.
+ * Email/username login stays as core fallback.
  */
 class NicknameLoginController implements RequestHandlerInterface
 {
-    private const LIMIT_PER_MINUTE = 10;
-
-    public function __construct(protected ?CacheRepository $cache = null)
+    public function __construct(protected LoginThrottle $throttle)
     {
     }
 
@@ -32,20 +36,30 @@ class NicknameLoginController implements RequestHandlerInterface
         $nickname = trim((string) ($body['nickname'] ?? ''));
         $password = (string) ($body['password'] ?? '');
 
-        if ($this->throttled($request, $nickname)) {
+        $user = $nickname !== ''
+            ? User::query()->where('nickname', $nickname)->first()
+            : null;
+
+        $canonical = $user !== null
+            ? 'user:'.(int) $user->id
+            : 'nick:'.mb_strtolower($nickname);
+
+        if ($this->throttle->attempt($request, 'nickname', $canonical)) {
             return $this->fail(429);
         }
-        if ($nickname === '' || $password === '') {
-            return $this->fail(401);
+
+        if ($user !== null && $this->throttle->accountThrottled($request, $user)) {
+            return $this->fail(429);
         }
 
-        $user = User::query()->where('nickname', $nickname)->first();
-        if ($user && $user->checkPassword($password)) {
+        if ($user !== null && $password !== '' && $user->checkPassword($password)) {
             return new JsonResponse(['data' => [
                 'username' => $user->username,
-                'display_name' => $user->display_name,
+                'display_name' => ActiveUser::displayName($user),
             ]]);
         }
+
+        $this->throttle->recordFailure($request, $user);
 
         return $this->fail(401);
     }
@@ -53,21 +67,5 @@ class NicknameLoginController implements RequestHandlerInterface
     private function fail(int $status): JsonResponse
     {
         return new JsonResponse(['errors' => [['detail' => '昵称或密码不正确。']]], $status);
-    }
-
-    private function throttled(ServerRequestInterface $request, string $nickname): bool
-    {
-        if ($this->cache === null) {
-            return false;
-        }
-        try {
-            $ip = (string) (($request->getServerParams()['REMOTE_ADDR'] ?? 'unknown'));
-            $key = 'hooey-residences:nickname-login:'.hash('sha256', $ip.'|'.$nickname).':'.date('YmdHi');
-            $this->cache->add($key, 0, 70);
-
-            return (int) $this->cache->increment($key) > self::LIMIT_PER_MINUTE;
-        } catch (\Throwable $e) {
-            return false;
-        }
     }
 }

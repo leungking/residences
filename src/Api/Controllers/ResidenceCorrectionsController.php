@@ -4,6 +4,7 @@ namespace Hooey\Residences\Api\Controllers;
 
 use Flarum\Http\RequestUtil;
 use Flarum\User\Exception\PermissionDeniedException;
+use Hooey\Residences\ActiveUser;
 use Hooey\Residences\Audit;
 use Hooey\Residences\Residence;
 use Hooey\Residences\ResidenceCorrection;
@@ -29,6 +30,12 @@ class ResidenceCorrectionsController implements RequestHandlerInterface
         }
 
         if (strtoupper($request->getMethod()) === 'POST') {
+            // Writes require an active account (email confirmed, not
+            // suspended); reading one's own requests stays available.
+            if (! ActiveUser::isActive($actor)) {
+                throw new PermissionDeniedException();
+            }
+
             return $this->store($request, (int) $actor->id);
         }
 
@@ -57,7 +64,8 @@ class ResidenceCorrectionsController implements RequestHandlerInterface
         if (mb_strlen($reason) < 5 || mb_strlen($reason) > 1000) {
             return $this->error('请填写纠错原因（5-1000 字）。');
         }
-        if ($currentId !== null && ! ResidenceMembership::where('user_id', $userId)
+        if ($currentId !== null && ! ResidenceMembership::query()->active()
+                ->where('user_id', $userId)
                 ->where('residence_id', $currentId)->exists()) {
             return $this->error('当前房屋不是你已认证的房屋。');
         }

@@ -1433,8 +1433,9 @@ class MyHousesSection extends Component {
       }, 4000);
       (app as any)
         .request({
-          method: 'GET',
-          url: '/api/hooey/house-candidates?identification=' + encodeURIComponent(identification),
+          method: 'POST',
+          url: '/api/hooey/house-candidates',
+          body: { identification },
           errorHandler: () => {},
         })
         .then(

@@ -14,7 +14,7 @@ use Psr\Http\Server\RequestHandlerInterface;
  * Returns house fields only (never member info), requires at least 2
  * characters, at most 20 rows, and is throttled per IP via the Flarum
  * cache (30 requests/minute) to slow bulk enumeration of the 2,480
- * houses. Cache failures never break the search itself.
+ * houses. Cache failures fail closed (429), like the login resolvers.
  */
 class SearchResidencesController implements RequestHandlerInterface
 {
@@ -112,19 +112,19 @@ class SearchResidencesController implements RequestHandlerInterface
     private function throttled(ServerRequestInterface $request): bool
     {
         if ($this->cache === null) {
-            return false;
+            return true; // fail closed, like the login resolvers
         }
 
         try {
-            $server = $request->getServerParams();
-            $ip = (string) ($server['REMOTE_ADDR'] ?? 'unknown');
+            $ip = (string) ($request->getAttribute('ipAddress')
+                ?? ($request->getServerParams()['REMOTE_ADDR'] ?? 'unknown'));
             $key = 'hooey-residences:search:'.hash('sha256', $ip).':'.date('YmdHi');
 
             $this->cache->add($key, 0, 70);
 
             return (int) $this->cache->increment($key) > self::LIMIT_PER_MINUTE;
         } catch (\Throwable $e) {
-            return false;
+            return true; // fail closed
         }
     }
 }

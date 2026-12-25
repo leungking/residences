@@ -49,16 +49,16 @@ class InviteLookupController implements RequestHandlerInterface
     private function throttled(ServerRequestInterface $request): bool
     {
         if ($this->cache === null) {
-            return false;
+            return true; // fail closed, like the login resolvers
         }
         try {
-            $ip = (string) (($request->getServerParams()['REMOTE_ADDR'] ?? 'unknown'));
+            $ip = (string) ($request->getAttribute('ipAddress') ?? ($request->getServerParams()['REMOTE_ADDR'] ?? 'unknown'));
             $key = 'hooey-residences:invite-lookup:'.hash('sha256', $ip).':'.date('YmdHi');
             $this->cache->add($key, 0, 70);
 
             return (int) $this->cache->increment($key) > self::LIMIT_PER_MINUTE;
         } catch (\Throwable $e) {
-            return false;
+            return true; // fail closed
         }
     }
 }
