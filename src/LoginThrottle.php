@@ -11,12 +11,15 @@ use Psr\Http\Message\ServerRequestInterface;
 /**
  * Rate limiting for the house-number / nickname login resolvers.
  *
- * Three layers, all keyed on canonical identities so respelling the
- * same house or nickname cannot reset the counters:
+ * Layers keyed on canonical identities, so respelling the same
+ * house or nickname cannot reset the counters:
  *  1. per IP + canonical account/house: 10 attempts/minute;
- *  2. per IP across both resolvers: 60 attempts/minute (spraying many
+ *  2. per canonical account/house across all IPs: 30 attempts/minute
+ *     (rotating source addresses, e.g. IPv6 privacy addresses,
+ *     cannot spray one house without limit);
+ *  3. per IP across both resolvers: 60 attempts/minute (spraying many
  *     houses/nicknames from one address still hits a ceiling);
- *  3. core LoginThrottler counters, shared with the normal token
+ *  4. core LoginThrottler counters, shared with the normal token
  *     login: failures here are recorded under the same
  *     'login-attempts:' / 'login-attempts-ip:' keys core uses, and an
  *     account/IP already over core's limits is refused here too.
@@ -28,11 +31,15 @@ use Psr\Http\Message\ServerRequestInterface;
 class LoginThrottle
 {
     public const PER_ACCOUNT_PER_MINUTE = 10;
+    public const PER_ACCOUNT_GLOBAL_PER_MINUTE = 30;
     public const PER_IP_PER_MINUTE = 60;
 
+    // Both dependencies are required constructor arguments: with
+    // nullable defaults the container passes null for the unbound
+    // RateLimiter instead of constructing it.
     public function __construct(
-        protected ?CacheRepository $cache = null,
-        protected ?RateLimiter $limiter = null
+        protected CacheRepository $cache,
+        protected RateLimiter $limiter
     ) {
     }
 
@@ -50,30 +57,29 @@ class LoginThrottle
      */
     public function attempt(ServerRequestInterface $request, string $scope, string $canonicalKey): bool
     {
-        if ($this->cache === null) {
-            return true;
-        }
-
         try {
             $ip = $this->ip($request);
             $minute = date('YmdHi');
 
             $accountKey = 'hooey-residences:login:'.$scope.':'
                 .hash('sha256', $ip.'|'.$canonicalKey).':'.$minute;
+            $globalKey = 'hooey-residences:login:global:'.$scope.':'
+                .hash('sha256', $canonicalKey).':'.$minute;
             $ipKey = 'hooey-residences:login:ip:'
                 .hash('sha256', $ip).':'.$minute;
 
             $this->cache->add($accountKey, 0, 70);
+            $this->cache->add($globalKey, 0, 70);
             $this->cache->add($ipKey, 0, 70);
 
             if ((int) $this->cache->increment($accountKey) > self::PER_ACCOUNT_PER_MINUTE
+                || (int) $this->cache->increment($globalKey) > self::PER_ACCOUNT_GLOBAL_PER_MINUTE
                 || (int) $this->cache->increment($ipKey) > self::PER_IP_PER_MINUTE) {
                 return true;
             }
 
             // Core per-IP failure ceiling (30 failures / 10 minutes).
-            if ($this->limiter !== null
-                && $this->limiter->tooManyAttempts($this->coreIpKey($ip), LoginThrottler::$maxAttemptsPerIp)) {
+            if ($this->limiter->tooManyAttempts($this->coreIpKey($ip), LoginThrottler::$maxAttemptsPerIp)) {
                 return true;
             }
 
@@ -86,10 +92,6 @@ class LoginThrottle
     /** True when core's per-account failure limit already blocks $user. */
     public function accountThrottled(ServerRequestInterface $request, User $user): bool
     {
-        if ($this->limiter === null) {
-            return false;
-        }
-
         try {
             return $this->limiter->tooManyAttempts(
                 $this->coreAccountKey($this->ip($request), $user),
@@ -109,10 +111,6 @@ class LoginThrottle
      */
     public function recordFailure(ServerRequestInterface $request, ?User $user): void
     {
-        if ($this->limiter === null) {
-            return;
-        }
-
         try {
             $ip = $this->ip($request);
 
