@@ -47,6 +47,8 @@ return [
         ->default('hooey-residences.group_official', '')
         ->default('hooey-residences.max_members_per_house', 4)
         ->default('hooey-residences.allow_unbound_invites', 0)
+        ->default('hooey-residences.default_invite_max_uses', 1)
+        ->default('hooey-residences.default_invite_expires_days', 0)
         // Resolved resident group id for the forum badge dedupe, so
         // JS never hardcodes a site group id. Falls back to the group
         // named 认证住户 when the setting is unset/unsafe/missing.

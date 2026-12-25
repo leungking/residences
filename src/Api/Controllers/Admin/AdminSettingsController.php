@@ -62,6 +62,8 @@ class AdminSettingsController implements RequestHandlerInterface
 
         $data['max_members_per_house'] = $this->groups->maxMembersPerHouse();
         $data['allow_unbound_invites'] = $this->groups->allowUnboundInvites();
+        $data['default_invite_max_uses'] = max(1, min(100, (int) $this->settings->get('hooey-residences.default_invite_max_uses', 1)));
+        $data['default_invite_expires_days'] = max(0, min(3650, (int) $this->settings->get('hooey-residences.default_invite_expires_days', 0)));
         $data['self_check'] = $this->selfCheck();
 
         return $data;
@@ -210,6 +212,19 @@ class AdminSettingsController implements RequestHandlerInterface
             if ($allow) {
                 $warnings[] = '已允许未绑定房屋的旧邀请码注册选房，这会降低认证可信度。';
             }
+        }
+
+        foreach (['default_invite_max_uses' => [1, 100], 'default_invite_expires_days' => [0, 3650]] as $field => [$min, $max]) {
+            if (! array_key_exists($field, $input)) {
+                continue;
+            }
+            $value = (int) $input[$field];
+            if ($value < $min || $value > $max) {
+                return $this->error($field.' 须在 '.$min.'-'.$max.' 之间。');
+            }
+            $old = $this->settings->get('hooey-residences.'.$field);
+            $this->settings->set('hooey-residences.'.$field, (string) $value);
+            $changes[$field] = ['from' => $old, 'to' => $value];
         }
 
         if ($changes !== []) {

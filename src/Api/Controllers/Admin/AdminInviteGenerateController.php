@@ -5,6 +5,7 @@ namespace Hooey\Residences\Api\Controllers\Admin;
 use Carbon\Carbon;
 use Hooey\Residences\Audit;
 use Hooey\Residences\InviteCode;
+use Flarum\Settings\SettingsRepositoryInterface;
 use Hooey\Residences\Residence;
 use Laminas\Diactoros\Response\JsonResponse;
 use Psr\Http\Message\ResponseInterface;
@@ -21,14 +22,19 @@ class AdminInviteGenerateController implements RequestHandlerInterface
 {
     use RequiresAdmin;
 
+    public function __construct(protected SettingsRepositoryInterface $settings)
+    {
+    }
+
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
         $actor = $this->assertAdmin($request);
         $input = $this->body($request);
         $type = (string) ($input['type'] ?? '');
         $count = (int) ($input['count'] ?? 0);
-        $maxUses = (int) ($input['max_uses'] ?? 1);
-        $expiresDays = $input['expires_days'] ?? null;
+        $maxUses = (int) ($input['max_uses'] ?? max(1, min(100, (int) $this->settings->get('hooey-residences.default_invite_max_uses', 1))));
+        $defaultDays = max(0, min(3650, (int) $this->settings->get('hooey-residences.default_invite_expires_days', 0)));
+        $expiresDays = $input['expires_days'] ?? ($defaultDays > 0 ? $defaultDays : null);
         $residenceId = isset($input['residence_id']) && (int) $input['residence_id'] > 0
             ? (int) $input['residence_id'] : null;
         $batchLabel = trim((string) ($input['batch_label'] ?? ''));

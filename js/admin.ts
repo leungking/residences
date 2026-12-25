@@ -176,6 +176,7 @@ class ResidencesAdminPage extends ExtensionPage {
   oninit(vnode: any) {
     super.oninit(vnode);
     this.loadHouses();
+    this.loadSettings();
   }
 
   // ---------------- houses ----------------
@@ -625,6 +626,7 @@ class ResidencesAdminPage extends ExtensionPage {
     req('GET', '/api/hooey/admin/settings').then(
       (res: any) => {
         this.settings = res.data || null;
+        if (this.settings) { this.genMaxUses = this.settings.default_invite_max_uses || 1; this.genDays = this.settings.default_invite_expires_days ? String(this.settings.default_invite_expires_days) : ''; }
         m.redraw();
       },
       () => {
@@ -653,6 +655,8 @@ class ResidencesAdminPage extends ExtensionPage {
     });
     body.max_members_per_house = parseInt(this.settings.max_members_per_house, 10) || 0;
     body.allow_unbound_invites = !!this.settings.allow_unbound_invites;
+    body.default_invite_max_uses = parseInt(this.settings.default_invite_max_uses, 10) || 1;
+    body.default_invite_expires_days = parseInt(this.settings.default_invite_expires_days, 10) || 0;
     req('PATCH', '/api/hooey/admin/settings', body).then(
       (res: any) => {
         this.settings = res.data || null;
@@ -723,6 +727,10 @@ class ResidencesAdminPage extends ExtensionPage {
         }),
         '允许未绑定房屋的旧邀请码注册时自选房屋（降低认证可信度，默认关）',
       ]),
+      inputRow('邀请码默认可用次数（1-100）', this.settings.default_invite_max_uses,
+        (v) => { this.settings.default_invite_max_uses = v; }),
+      inputRow('邀请码默认有效天数（0 为不限）', this.settings.default_invite_expires_days,
+        (v) => { this.settings.default_invite_expires_days = v; }),
       m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.saveSettings() }, '保存设置'),
       check
         ? m('div', { style: 'margin-top:20px;' }, [
