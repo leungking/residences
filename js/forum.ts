@@ -837,8 +837,7 @@ class CorrectionSection extends Component {
   view() {
     return m('div.HooeyCorrection', { style: 'margin-top:24px; border-top:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding-top:16px;' }, [
       m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '认证纠错'),
-      m('p', { style: 'font-size:14px; color:var(--muted-color);' }, '认证房屋有误时，在这里申请纠正到正确房屋，管理员审核通过后生效。'),
-      this.notice ? m('p', { style: 'color:color-mix(in srgb, #15803d 60%, var(--text-color)); font-size:16px;' }, this.notice) : null,
+            this.notice ? m('p', { style: 'color:color-mix(in srgb, #15803d 60%, var(--text-color)); font-size:16px;' }, this.notice) : null,
       this.error ? m('p', { style: 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-size:16px;' }, this.error) : null,
       this.houses.length
         ? m('div', { style: 'margin-bottom:10px;' }, [
@@ -986,7 +985,7 @@ class MyHousesPage extends Component {
     if (this.error) {
       return m('div.container', m('div.HooeyMyHouses', { style: CARD_STYLE }, [
         m('h2', '我的房屋'),
-        m('p', { style: 'font-size:16px; line-height:1.8;' }, this.error + '登录并完成房屋认证后，这里会显示你房屋的完整信息（户型、面积、单价、销售总价）和你的贷款方案；这些信息仅你本人可见。'),
+        m('p', { style: 'font-size:16px; line-height:1.8;' }, this.error + '登录并完成房屋认证后可见。仅本人可见。'),
       ]));
     }
 
@@ -995,7 +994,7 @@ class MyHousesPage extends Component {
         m('h2', '我的房屋'),
         m(LinkButton, { href: (app as any).route('hooey.mortgage') }, '房贷计算 →'),
         m('p', { style: 'font-size:16px; line-height:1.8;' },
-          '你还没有已认证房屋。用业主邀请码注册（或在下方提交认证纠错）完成认证后，这里会显示你房屋的完整信息：栋·单元·房号、户型、预测绘/套内/分摊面积、单价与销售总价，并可保存自己的贷款方案、试算提前还款。完整房屋信息仅你本人可见，其他住户和游客看不到你的总价与面积。'),
+          '你还没有已认证房屋。完成认证后可见房屋信息与贷款方案。仅本人可见。'),
         m(CorrectionSection, { houses: this.houses }),
       ]));
     }
@@ -1092,7 +1091,7 @@ class MyHousesSection extends Component {
       (app as any).alerts.show(
         { type: 'info' },
         m('span', [
-          '欢迎加入！给自己起个昵称吧，邻居们就认得你了。',
+          '设置昵称',
           m('a', { href: '/settings', style: 'margin-left:8px; font-weight:bold;' }, '去设置昵称'),
         ])
       );
