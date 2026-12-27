@@ -13,7 +13,7 @@ use Illuminate\Console\Command;
 class RoleCleanupCommand extends Command
 {
     protected $signature = 'residences:cleanup-roles';
-    protected $description = 'Expire temporary-guest access and drop roles without resident certification';
+    protected $description = 'Publish expired role elections, expire temporary-guest access and drop roles without resident certification';
 
     public function __construct(private RoleService $roles)
     {
@@ -22,8 +22,8 @@ class RoleCleanupCommand extends Command
 
     public function handle(): int
     {
-        [$expired, $dropped] = $this->roles->cleanup();
-        $this->info("guests expired: {$expired}, roles dropped: {$dropped}");
+        [$expired, $dropped, $published] = $this->roles->cleanup();
+        $this->info("guests expired: {$expired}, roles dropped: {$dropped}, elections published: {$published}");
 
         return 0;
     }

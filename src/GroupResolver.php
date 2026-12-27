@@ -18,7 +18,7 @@ use Flarum\Settings\SettingsRepositoryInterface;
  */
 class GroupResolver
 {
-    public const KEYS = ['resident', 'merchant', 'official', 'guest', 'liaison', 'hoa_prep', 'volunteer'];
+    public const KEYS = ['resident', 'merchant', 'official', 'guest', 'liaison', 'hoa_prep', 'volunteer', 'hoa_member'];
 
     /** Expected group names per key, tried in order. */
     public const EXPECTED_NAMES = [
@@ -29,9 +29,8 @@ class GroupResolver
         'liaison' => ['楼栋联络员'],
         'hoa_prep' => ['业委会筹备组'],
         'volunteer' => ['小区志愿者'],
-        // Read-only status on /my-roles; membership is synced by the
-        // election plugin, never granted here. Not in KEYS, so it
-        // does not appear in admin group settings.
+        // Committee member: granted by the role election here (or
+        // synced by a full committee election), never by invite code.
         'hoa_member' => ['业委会成员'],
     ];
 

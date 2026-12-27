@@ -41,6 +41,8 @@ class RolesController implements RequestHandlerInterface
             'roles' => $this->roles->myStatus($actor),
             'guest_access' => $this->roles->guestAccess($actor),
             'hoa_member' => $this->roles->hoaMemberStatus($actor),
+            'elections' => $this->roles->openElections($actor),
+            'election_config' => $this->roles->electionConfig(),
         ]]);
     }
 }

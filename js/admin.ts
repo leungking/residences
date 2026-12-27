@@ -891,6 +891,7 @@ class ResidencesAdminPage extends ExtensionPage {
   appointUsername: string = '';
   appointRole: string = 'liaison';
   guestExtendDays: number = 30;
+  electionForm: any = null;
 
   loadRoles() {
     this.rolesLoading = true;
@@ -911,35 +912,68 @@ class ResidencesAdminPage extends ExtensionPage {
 
   rolesPane() {
     const d = this.rolesData || { records: [], members: [], guests: [] };
-    const pending = (d.records || []).filter((r: any) => r.status === 'pending');
+    if (!this.electionForm && d.election_config) this.electionForm = { ...d.election_config };
+    const voting = (d.records || []).filter((r: any) => r.status === 'voting');
     const statusLabels: Record<string, string> = {
-      pending: '待审核', approved: '已通过', rejected: '已驳回', revoked: '已取消',
-      active: '有效', expired: '已到期',
+      pending: '待审核（旧）', voting: '竞选投票中', approved: '已当选', rejected: '未当选',
+      revoked: '已取消', cancelled: '竞选已取消', active: '有效', expired: '已到期',
     };
-    const sourceLabels: Record<string, string> = { apply: '申请', appoint: '任命', system: '自动' };
+    const sourceLabels: Record<string, string> = { apply: '竞选申请', appoint: '特殊任命', system: '自动' };
+    const postLink = (r: any) => r.discussion_id
+      ? m('a', { href: '/d/' + r.discussion_id, target: '_blank', rel: 'noopener' }, '竞选帖')
+      : '无';
     return m('div', [
       m('h3', '身份与临时受邀'),
-      m('p', '楼栋联络员、业委会筹备组、小区志愿者仅认证住户可申请或任命，无邀请码。临时受邀人员用限时码注册，到期自动取消。'),
+      m('p', '楼栋联络员、业委会筹备组、小区志愿者、业委会成员仅认证住户可申请；申请自动在业委会筹备板块发竞选帖，认证住户投票，达标当选。后台不直接审核通过，只做截止公布与违规取消。临时受邀人员用限时码注册，到期自动取消。'),
       this.rolesError ? m('div.Alert.Alert--error', this.rolesError) : null,
       this.rolesLoading ? m('p', '加载中…') : null,
 
-      m('h4', '待审核申请（' + pending.length + '）'),
-      pending.length === 0
-        ? m('p', '暂无待审核申请。')
-        : m('div', pending.map((r: any) =>
+      m('h4', '选举设置'),
+      this.electionForm
+        ? m('div', { style: cardStyle }, [
+            inputRow('投票天数（1-60）', this.electionForm.vote_days, (v) => { this.electionForm.vote_days = parseInt(v, 10) || 7; }),
+            inputRow('最低赞成票', this.electionForm.min_support, (v) => { this.electionForm.min_support = parseInt(v, 10) || 3; }),
+            m('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '12px' } }, [
+              m('input', {
+                type: 'checkbox',
+                checked: !!this.electionForm.require_majority,
+                onchange: (e: any) => { this.electionForm.require_majority = !!e.target.checked; },
+              }),
+              '须赞成多于反对',
+            ]),
+            inputRow('竞选板块标签 slug', this.electionForm.tag_slug, (v) => { this.electionForm.tag_slug = v; }),
+            m('button.Button.Button--primary', {
+              style: noWrapBtn,
+              onclick: () => this.roleAction({ action: 'election-settings', ...this.electionForm }),
+            }, '保存选举设置'),
+          ])
+        : m('p', '加载中…'),
+
+      m('h4', '竞选投票中（' + voting.length + '）'),
+      voting.length === 0
+        ? m('p', '暂无进行中的竞选。')
+        : m('div', voting.map((r: any) =>
             m('div', { style: cardStyle }, [
               m('div', { style: { fontWeight: 'bold', marginBottom: '8px' } },
-                r.username + ' 申请 ' + r.role_label + (r.scope ? '（' + r.scope + '）' : '')),
+                r.username + ' 竞选 ' + r.role_label + (r.scope ? '（' + r.scope + '）' : '')),
               r.note ? fieldLine('申请说明', r.note) : null,
-              fieldLine('提交时间', r.created_at || ''),
+              fieldLine('票数', '赞成 ' + (r.support || 0) + ' · 反对 ' + (r.oppose || 0)),
+              fieldLine('投票截止', r.vote_ends_at || ''),
+              fieldLine('竞选帖', postLink(r)),
               m('div', { style: btnRowStyle }, [
-                m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.roleAction({ action: 'review', id: r.id, decision: 'approve' }) }, '通过'),
-                m('button.Button', { style: noWrapBtn, onclick: () => this.roleAction({ action: 'review', id: r.id, decision: 'reject' }, '确定驳回该申请吗？') }, '驳回'),
+                m('button.Button.Button--primary', {
+                  style: noWrapBtn,
+                  onclick: () => this.roleAction({ action: 'publish', id: r.id }, '确定截止投票并公布结果吗？达标将自动入组。'),
+                }, '截止公布'),
+                m('button.Button', {
+                  style: noWrapBtn,
+                  onclick: () => this.roleAction({ action: 'cancel', id: r.id }, '确定取消该竞选吗？（违规处理，不入组）'),
+                }, '取消竞选'),
               ]),
             ])
           )),
 
-      m('h4', '管理员任命'),
+      m('h4', '管理员特殊任命（非选举，特殊情况用）'),
       m('div', { style: cardStyle }, [
         inputRow('用户名', this.appointUsername, (v) => { this.appointUsername = v; }, '认证住户的用户名'),
         m('div.Form-group', [
@@ -948,12 +982,13 @@ class ResidencesAdminPage extends ExtensionPage {
             m('option', { value: 'liaison', style: OPTION_STYLE }, '楼栋联络员'),
             m('option', { value: 'hoa_prep', style: OPTION_STYLE }, '业委会筹备组'),
             m('option', { value: 'volunteer', style: OPTION_STYLE }, '小区志愿者'),
+            m('option', { value: 'hoa_member', style: OPTION_STYLE }, '业委会成员'),
           ]),
         ]),
         m('button.Button.Button--primary', {
           style: noWrapBtn,
-          onclick: () => this.roleAction({ action: 'appoint', username: this.appointUsername.trim(), role: this.appointRole }),
-        }, '任命'),
+          onclick: () => this.roleAction({ action: 'appoint', username: this.appointUsername.trim(), role: this.appointRole }, '这是非选举的特殊任命，确定继续吗？'),
+        }, '特殊任命'),
       ]),
 
       m('h4', '当前身份成员（' + (d.members || []).length + '）'),
@@ -991,7 +1026,7 @@ class ResidencesAdminPage extends ExtensionPage {
             ),
           ]),
 
-      m('h4', '申请审核记录'),
+      m('h4', '竞选与身份记录'),
       (d.records || []).length === 0
         ? m('p', '暂无记录。')
         : m('div', d.records.map((r: any) =>
@@ -999,9 +1034,11 @@ class ResidencesAdminPage extends ExtensionPage {
               m('div', { style: { fontWeight: 'bold', marginBottom: '8px' } },
                 r.username + ' · ' + r.role_label + (r.scope ? '（' + r.scope + '）' : '')),
               fieldLine('状态', (statusLabels[r.status] || r.status) + ' · ' + (sourceLabels[r.source] || r.source)),
+              fieldLine('票数', '赞成 ' + (r.support || 0) + ' · 反对 ' + (r.oppose || 0)),
+              fieldLine('竞选帖', postLink(r)),
               r.note ? fieldLine('申请说明', r.note) : null,
-              r.review_note ? fieldLine('审核备注', r.review_note) : null,
-              r.reviewer ? fieldLine('审核人', r.reviewer) : null,
+              r.review_note ? fieldLine('结果', r.review_note) : null,
+              r.reviewer ? fieldLine('公布/处理人', r.reviewer) : null,
               fieldLine('时间', r.created_at || ''),
             ])
           )),

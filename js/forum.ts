@@ -1082,12 +1082,12 @@ class MyHousesSection extends Component {
 
 
 
-// 我的身份: additional roles on top of 认证住户 (楼栋联络员 /
-// 业委会筹备组 / 小区志愿者). No invite code for these — certified
-// residents apply here, admins approve/appoint in the backend.
-// 临时受邀人员 see their access expiry here.
+// 我的身份: current identities + application entry for the four
+// elected roles. Applying auto-posts a campaign discussion in the
+// committee-prep board; voting/results live on /elections and in
+// that discussion. 临时受邀人员 see their access expiry here.
 const ROLE_STATUS_LABELS: Record<string, string> = {
-  pending: '待审核', approved: '已通过', rejected: '已驳回', revoked: '已取消',
+  pending: '待审核', voting: '竞选投票中', approved: '已当选', rejected: '未当选', revoked: '已取消', cancelled: '竞选已取消',
 };
 
 class MyRolesPage extends Component {
@@ -1122,7 +1122,16 @@ class MyRolesPage extends Component {
       method: 'POST', url: '/api/hooey/my-roles',
       body: { role, note: (this.notes[role] || '').trim() || null },
     }).then(
-      (res: any) => { this.data = res.data || this.data; this.applying = null; m.redraw(); },
+      (res: any) => {
+        this.data = res.data || this.data;
+        this.applying = null;
+        const r = ((res.data || {}).roles || []).find((x: any) => x.role === role);
+        if (r && r.discussion_id) {
+          (app as any).route.set('/d/' + r.discussion_id);
+          return;
+        }
+        m.redraw();
+      },
       (err: any) => {
         this.applying = null;
         this.error = (err && err.response && err.response.errors && err.response.errors[0] && err.response.errors[0].detail) || '申请失败。';
@@ -1133,8 +1142,12 @@ class MyRolesPage extends Component {
 
   view() {
     const card = 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:14px; margin-bottom:12px; background:var(--control-bg);';
+    const cfg = (this.data && this.data.election_config) || {};
     return m('div.container', { style: 'max-width:760px; margin:20px auto; padding:0 12px;' }, [
       m('h2', '我的身份'),
+      m('div', { style: 'margin:6px 0 12px;' }, [
+        m(LinkButton, { href: '/elections' }, '我的选举（投票与结果） →'),
+      ]),
       this.error ? m('div.Alert.Alert--error', this.error) : null,
       this.loading
         ? m('p', '加载中…')
@@ -1150,30 +1163,32 @@ class MyRolesPage extends Component {
                   ])
                 : null,
               !this.data.is_certified_resident
-                ? m('p', '楼栋联络员、业委会筹备组、小区志愿者仅认证住户可申请。')
-                : null,
-              m('div', { style: card }, [
-                m('strong', '业委会成员'),
-                m('div', { style: 'color:var(--muted-color); margin:4px 0;' }, '由业委会选举产生，结果公示后自动同步。'),
-                m('div', this.data.hoa_member && this.data.hoa_member.active ? '当前身份' : '非业委会成员'),
-                m('div', { style: 'margin-top:6px;' }, [
-                  m(LinkButton, { href: '/elections' }, '我的选举 →'),
-                ]),
-              ]),
+                ? m('p', '楼栋联络员、业委会筹备组、小区志愿者、业委会成员仅认证住户可申请。')
+                : m('p', { style: 'color:var(--muted-color);' },
+                    '申请后自动在业委会筹备板块发竞选帖，认证住户投票 ' + (cfg.vote_days || 7) + ' 天；赞成至少 ' + (cfg.min_support || 3) + ' 票' + (cfg.require_majority ? '且赞成多于反对' : '') + '则当选，结果在竞选帖公布。'),
               ...(this.data.roles || []).map((r: any) =>
                 m('div', { style: card }, [
                   m('strong', r.label + (r.scope ? '（' + r.scope + '）' : '')),
                   m('div', { style: 'color:var(--muted-color); margin:4px 0;' }, r.description),
                   r.active
                     ? m('div', '当前身份')
-                    : r.status === 'pending'
-                      ? m('div', '待审核')
+                    : r.status === 'voting'
+                      ? m('div', [
+                          m('div', '竞选投票中 · 赞成 ' + (r.support || 0) + ' · 反对 ' + (r.oppose || 0)
+                            + (r.vote_ends_at ? ' · 截止 ' + String(r.vote_ends_at).slice(0, 16) : '')),
+                          r.discussion_id
+                            ? m('div', { style: 'margin-top:6px;' }, [m(LinkButton, { href: '/d/' + r.discussion_id }, '竞选帖 →')])
+                            : null,
+                        ])
                       : [
                           r.status ? m('div', (ROLE_STATUS_LABELS[r.status] || r.status) + (r.review_note ? '：' + r.review_note : '')) : null,
+                          r.discussion_id
+                            ? m('div', { style: 'margin:4px 0;' }, [m(LinkButton, { href: '/d/' + r.discussion_id }, '竞选帖 →')])
+                            : null,
                           this.data.is_certified_resident
                             ? m('div', [
                                 m('input.FormControl', {
-                                  type: 'text', placeholder: '申请说明（选填）',
+                                  type: 'text', placeholder: '申请说明（选填，将发在竞选帖）',
                                   style: 'width:100%; box-sizing:border-box; margin:6px 0;',
                                   value: this.notes[r.role] || '',
                                   oninput: (e: any) => { this.notes[r.role] = e.target.value; },
@@ -1181,7 +1196,7 @@ class MyRolesPage extends Component {
                                 m('button.Button.Button--primary', {
                                   disabled: this.applying === r.role,
                                   onclick: () => this.apply(r.role),
-                                }, this.applying === r.role ? '提交中…' : '申请'),
+                                }, this.applying === r.role ? '提交中…' : '申请竞选'),
                               ])
                             : null,
                         ],
@@ -1194,7 +1209,7 @@ class MyRolesPage extends Component {
 
 
 const ROLE_NOTIF_LABELS: Record<string, string> = {
-  liaison: '楼栋联络员', hoa_prep: '业委会筹备组', volunteer: '小区志愿者', guest: '临时受邀人员',
+  liaison: '楼栋联络员', hoa_prep: '业委会筹备组', volunteer: '小区志愿者', hoa_member: '业委会成员', guest: '临时受邀人员',
 };
 
 class ResidenceRoleNotification extends (Notification as any) {
@@ -1209,13 +1224,14 @@ class ResidenceRoleNotification extends (Notification as any) {
     return v;
   }
   icon() { return 'fas fa-id-badge'; }
-  href() { return '/my-roles'; }
+  href() { const c = this.attrs.notification.content() || {}; return c.status === 'voting' && typeof c.note === 'string' && c.note.startsWith('/d/') ? c.note : '/my-roles'; }
   content() {
     const c = this.attrs.notification.content() || {};
     const label = ROLE_NOTIF_LABELS[c.role] || '身份';
-    return c.status === 'pending' ? label + '申请待审核'
-      : c.status === 'approved' ? label + '已通过'
-      : c.status === 'rejected' ? label + '申请被驳回'
+    return c.status === 'voting' ? label + '竞选已发布，请投票'
+      : c.status === 'approved' ? label + '已当选'
+      : c.status === 'rejected' ? label + '未当选'
+      : c.status === 'cancelled' ? label + '竞选已取消'
       : c.status === 'revoked' ? label + '已取消'
       : c.status === 'expired' ? '临时受邀已到期'
       : c.status === 'extended' ? '临时受邀已延期'
@@ -1223,7 +1239,7 @@ class ResidenceRoleNotification extends (Notification as any) {
   }
   excerpt() {
     const c = this.attrs.notification.content() || {};
-    return c.status === 'pending' && c.applicant_name ? '申请人：' + c.applicant_name : (c.note || '');
+    return c.status === 'voting' && c.applicant_name ? '申请人：' + c.applicant_name : (c.note || '');
   }
 }
 
@@ -1347,6 +1363,84 @@ class ResidenceRoleNotification extends (Notification as any) {
       89
     );
   });
+
+  // Role-election vote widget inside the campaign discussion:
+  // support/oppose, one vote per certified resident, changeable
+  // until the deadline. The API returns nothing for guests and
+  // non-residents, so no widget (and no counts) leak to them.
+  try {
+    let widgetDiscussionId: string | null = null;
+    const renderVoteWidget = (data: any) => {
+      const firstPost = document.querySelector('.PostStream .PostStream-item .Post') || document.querySelector('.PostStream-item');
+      if (!firstPost) return false;
+      let box = document.getElementById('hooey-role-vote') as HTMLElement | null;
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'hooey-role-vote';
+        box.style.cssText = 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent);border-radius:8px;padding:12px;margin:12px 0;background:var(--control-bg);';
+        const body = firstPost.querySelector('.Post-body');
+        if (body && body.parentNode) body.parentNode.insertBefore(box, body.nextSibling);
+        else firstPost.appendChild(box);
+      }
+      const esc = (t: any) => String(t ?? '').replace(/[&<>"']/g, (c: string) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]);
+      const statusText = data.status === 'voting'
+        ? '投票中 · 截止 ' + String(data.vote_ends_at || '').slice(0, 16)
+        : data.status === 'approved' ? '已公布：当选'
+        : data.status === 'rejected' ? '已公布：未当选'
+        : data.status === 'cancelled' ? '竞选已取消' : data.status;
+      box.innerHTML =
+        '<strong>' + esc(data.role_label) + '竞选投票</strong>' +
+        '<div style="color:var(--muted-color);margin:4px 0;">' + esc(statusText) + ' · 赞成至少 ' + esc(data.config?.min_support ?? 3) + ' 票' + (data.config?.require_majority ? '且赞成多于反对' : '') + '</div>' +
+        '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">' +
+        '<button type="button" class="Button' + (data.my_vote === 'support' ? ' Button--primary' : '') + '" data-choice="support"' + (data.can_vote ? '' : ' disabled') + '>支持（' + data.support + '）</button>' +
+        '<button type="button" class="Button' + (data.my_vote === 'oppose' ? ' Button--primary' : '') + '" data-choice="oppose"' + (data.can_vote ? '' : ' disabled') + '>反对（' + data.oppose + '）</button>' +
+        '</div>' +
+        (data.is_candidate ? '<div style="color:var(--muted-color);margin-top:6px;">申请人不能给自己投票。</div>' : '') +
+        (data.my_vote ? '<div style="color:var(--muted-color);margin-top:6px;">你已投' + (data.my_vote === 'support' ? '支持' : '反对') + '，截止前可改票。</div>' : '') +
+        '<div id="hooey-role-vote-error" style="color:#dc2626;margin-top:6px;"></div>';
+      box.querySelectorAll('button[data-choice]').forEach((btn: any) => {
+        btn.onclick = () => {
+          btn.disabled = true;
+          (app as any).request({
+            method: 'POST', url: '/api/hooey/role-votes',
+            body: { application_id: data.application_id, choice: btn.dataset.choice },
+            errorHandler: () => {},
+          }).then(
+            (res: any) => { if (res.data) renderVoteWidget(res.data); },
+            (err: any) => {
+              const el = document.getElementById('hooey-role-vote-error');
+              if (el) el.textContent = (err && err.response && err.response.errors && err.response.errors[0] && err.response.errors[0].detail) || '投票失败。';
+              btn.disabled = false;
+            }
+          );
+        };
+      });
+      return true;
+    };
+    const checkVoteWidget = () => {
+      const match = window.location.pathname.match(/^\/d\/(\d+)/);
+      if (!match) { widgetDiscussionId = null; return; }
+      if (widgetDiscussionId === match[1] && document.getElementById('hooey-role-vote')) return;
+      if (!(app as any).session.user) return;
+      widgetDiscussionId = match[1];
+      (app as any).request({
+        method: 'GET', url: '/api/hooey/role-votes?discussion_id=' + match[1],
+        errorHandler: () => {},
+      }).then(
+        (res: any) => {
+          if (!res.data) return;
+          let tries = 0;
+          const timer = setInterval(() => {
+            tries++;
+            if (renderVoteWidget(res.data) || tries > 20) clearInterval(timer);
+          }, 300);
+        },
+        () => {}
+      );
+    };
+    setInterval(checkVoteWidget, 800);
+    checkVoteWidget();
+  } catch (e) { /* never break discussion rendering */ }
 
   // Sign-up modal: invite code + residence fields (backend validation is
   // mandatory; these fields only make the form usable).

@@ -11,9 +11,11 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
 /**
- * Backend 身份与临时受邀 tab: role applications/records, current role
- * members, temporary guests. Actions: review, appoint, revoke,
- * guest-extend, guest-revoke.
+ * Backend 身份与临时受邀 tab: role elections/records, current role
+ * members, temporary guests. Actions: publish (截止公布), cancel
+ * (违规取消), appoint (特殊通道), revoke, guest-extend, guest-revoke,
+ * election-settings. There is no approve-an-application action:
+ * applications are elections in the committee-prep board.
  */
 class AdminRolesController implements RequestHandlerInterface
 {
@@ -31,13 +33,18 @@ class AdminRolesController implements RequestHandlerInterface
             $input = $this->body($request);
             try {
                 switch ((string) ($input['action'] ?? '')) {
-                    case 'review':
-                        $this->roles->review(
+                    case 'publish':
+                        $this->roles->publish((int) ($input['id'] ?? 0), $admin);
+                        break;
+                    case 'cancel':
+                        $this->roles->cancelElection(
                             (int) ($input['id'] ?? 0),
-                            ($input['decision'] ?? '') === 'approve',
                             isset($input['review_note']) ? mb_substr(trim((string) $input['review_note']), 0, 500) : null,
                             $admin
                         );
+                        break;
+                    case 'election-settings':
+                        $this->roles->saveElectionConfig($input, $admin);
                         break;
                     case 'appoint':
                         $this->roles->appoint($this->findUser($input), (string) ($input['role'] ?? ''), $admin);
@@ -98,6 +105,11 @@ class AdminRolesController implements RequestHandlerInterface
                 'note' => $r->note,
                 'review_note' => $r->review_note,
                 'reviewer' => $label($r->reviewer_id),
+                'discussion_id' => $r->discussion_id ? (int) $r->discussion_id : null,
+                'vote_ends_at' => $r->vote_ends_at ?? null,
+                'published_at' => $r->published_at ?? null,
+                'support' => $this->roles->voteCounts((int) $r->id)['support'],
+                'oppose' => $this->roles->voteCounts((int) $r->id)['oppose'],
                 'created_at' => $r->created_at,
             ])->all();
 
@@ -123,6 +135,6 @@ class AdminRolesController implements RequestHandlerInterface
                 'expires_at' => $r->expires_at,
             ])->all();
 
-        return ['records' => $records, 'members' => $members, 'guests' => $guests];
+        return ['records' => $records, 'members' => $members, 'guests' => $guests, 'election_config' => $this->roles->electionConfig()];
     }
 }

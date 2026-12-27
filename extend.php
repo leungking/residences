@@ -17,6 +17,7 @@ use Hooey\Residences\Api\Controllers\Admin\AdminSelfCheckController;
 use Hooey\Residences\Api\Controllers\Admin\AdminSettingsController;
 use Hooey\Residences\Api\Controllers\MyResidencesController;
 use Hooey\Residences\Api\Controllers\RolesController;
+use Hooey\Residences\Api\Controllers\RoleVotesController;
 use Hooey\Residences\Api\Controllers\Admin\AdminRolesController;
 use Hooey\Residences\Console\RoleCleanupCommand;
 use Hooey\Residences\Console\RoleCleanupSchedule;
@@ -55,6 +56,11 @@ return [
         ->default('hooey-residences.group_liaison', '')
         ->default('hooey-residences.group_hoa_prep', '')
         ->default('hooey-residences.group_volunteer', '')
+        ->default('hooey-residences.group_hoa_member', '')
+        ->default('hooey-residences.role_vote_days', 7)
+        ->default('hooey-residences.role_vote_min_support', 3)
+        ->default('hooey-residences.role_vote_require_majority', 1)
+        ->default('hooey-residences.role_election_tag_slug', 'hoa')
         ->default('hooey-residences.max_members_per_house', 4)
         ->default('hooey-residences.allow_unbound_invites', 0)
         ->default('hooey-residences.default_invite_max_uses', 1)
@@ -72,6 +78,8 @@ return [
         ->get('/hooey/my-residences', 'hooey.my-residences', MyResidencesController::class)
         ->get('/hooey/my-roles', 'hooey.my-roles', RolesController::class)
         ->post('/hooey/my-roles', 'hooey.my-roles.apply', RolesController::class)
+        ->get('/hooey/role-votes', 'hooey.role-votes', RoleVotesController::class)
+        ->post('/hooey/role-votes', 'hooey.role-votes.vote', RoleVotesController::class)
         ->get('/hooey/admin/roles', 'hooey.admin.roles', AdminRolesController::class)
         ->post('/hooey/admin/roles', 'hooey.admin.roles.action', AdminRolesController::class)
         ->get('/hooey/residences/search', 'hooey.residences.search', SearchResidencesController::class)
