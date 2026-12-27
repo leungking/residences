@@ -67,6 +67,14 @@ class DatingPrivacyController implements RequestHandlerInterface
                  'contact' => $contact === '' ? null : $contact,
                  'created_at' => $now, 'updated_at' => $now]
             );
+            // A public -> certified switch must not keep serving the
+            // guest-cached copy: drop guest page/API caches (the site
+            // guest cache, when present). Privacy changes are rare.
+            foreach (['main-guest', 'api-guest'] as $dir) {
+                foreach (glob(dirname(__DIR__, 6).'/storage/cache/'.$dir.'/*.cache') ?: [] as $file) {
+                    @unlink($file);
+                }
+            }
         }
         $row = DB::schema()->hasTable('hooey_dating_privacy')
             ? DB::table('hooey_dating_privacy')->where('discussion_id', $id)->first() : null;
