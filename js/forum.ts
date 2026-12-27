@@ -1076,7 +1076,104 @@ class MyHousesSection extends Component {
   }
 }
 
+
+// Dating-board privacy card + posting hint. Server-side visibility
+// scoping is the enforcement; this only shows state/controls to
+// viewers who may already see the discussion.
+function initDatingPrivacy() {
+  const esc = (s: any) => String(s == null ? '' : s).replace(/[&<>"']/g, (c: string) =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]);
+  let currentId: number | null = null;
+  let data: any = null;
+  let status: any = null;
+  const req = (method: string, url: string, body?: any) =>
+    (app as any).request({ method, url, body, errorHandler: () => {} });
+  function discussionId(): number | null {
+    const mm = window.location.pathname.match(/^\/d\/(\d+)(?:[-/]|$)/);
+    return mm ? parseInt(mm[1], 10) : null;
+  }
+  function render() {
+    // Posting hint in composer when the dating board is chosen.
+    document.querySelectorAll('.Composer').forEach((box: any) => {
+      if (box.querySelector('.hooey-dating-hint')) return;
+      if ((box.textContent || '').includes('单身姻缘')) {
+        const hint = document.createElement('div');
+        hint.className = 'hooey-dating-hint';
+        hint.style.cssText = 'padding:8px 12px;font-size:13px;color:var(--muted-color)';
+        hint.textContent = '单身姻缘帖默认仅认证住户可见，联系方式默认隐藏；发帖后可在帖内改可见范围并开启联系方式。';
+        box.appendChild(hint);
+      }
+    });
+    const id = discussionId();
+    const old = document.getElementById('hooey-dating-card');
+    if (!id || !data || data.discussion_id !== id || !data.is_dating || data.enabled === false) {
+      if (old) old.remove();
+      // Tag page hint for guests/uncertified.
+      if (status && status.enabled && !status.is_certified &&
+          window.location.pathname === '/t/' + (status.tag_slug || 'dating')) {
+        const host = document.querySelector('.IndexPage-toolbar, .DiscussionList');
+        if (host && !document.getElementById('hooey-dating-tag-hint')) {
+          const hint = document.createElement('div');
+          hint.id = 'hooey-dating-tag-hint';
+          hint.style.cssText = 'padding:12px;font-size:14px';
+          hint.textContent = status.logged_in ? '单身姻缘仅认证住户可见，请先完成房屋认证。' : '单身姻缘仅认证住户可见，请先登录并完成房屋认证。';
+          host.parentNode?.insertBefore(hint, host);
+        }
+      }
+      return;
+    }
+    const host = document.querySelector('.DiscussionPage-stream .PostStream') || document.querySelector('.PostStream');
+    if (!host || !host.parentNode) return;
+    const label = data.visibility === 'public' ? '公开' : '仅认证住户可见';
+    let html = '<div style="border:1px solid var(--control-bg,#e3e8ea);border-left:4px solid #c2417a;border-radius:8px;padding:10px 14px;margin:0 0 14px">' +
+      '<strong>单身姻缘</strong> <span>' + label + '</span>' +
+      (data.contact ? ' <span>联系方式：' + esc(data.contact) + '</span>' : ' <span>联系方式未公开</span>');
+    if (data.can_edit) {
+      html += '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px">' +
+        '<label>可见范围 <select id="hooey-dating-visibility">' +
+        '<option value="certified"' + (data.visibility !== 'public' ? ' selected' : '') + '>仅认证住户</option>' +
+        '<option value="public"' + (data.visibility === 'public' ? ' selected' : '') + '>公开</option></select></label>' +
+        '<label><input type="checkbox" id="hooey-dating-show"' + (data.show_contact ? ' checked' : '') + '> 显示联系方式</label>' +
+        '<input id="hooey-dating-contact" maxlength="200" placeholder="联系方式" value="' + esc(data.contact || '') + '">' +
+        '<button type="button" class="Button" id="hooey-dating-save">保存隐私</button></div>';
+    }
+    html += '</div>';
+    let root = document.getElementById('hooey-dating-card');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'hooey-dating-card';
+      host.parentNode.insertBefore(root, host);
+    }
+    if ((root as any).dataset.html !== html) {
+      root.innerHTML = html;
+      (root as any).dataset.html = html;
+      const save = document.getElementById('hooey-dating-save');
+      if (save) save.addEventListener('click', () => {
+        req('POST', '/api/hooey/dating-privacy/' + id, {
+          visibility: (document.getElementById('hooey-dating-visibility') as any)?.value || 'certified',
+          show_contact: !!(document.getElementById('hooey-dating-show') as any)?.checked,
+          contact: ((document.getElementById('hooey-dating-contact') as any)?.value || '').trim(),
+        }).then((res: any) => { data = res.data; render(); },
+          (e: any) => window.alert((e && e.response && e.response.errors && e.response.errors[0] && e.response.errors[0].detail) || '保存失败。'));
+      });
+    }
+  }
+  function tick() {
+    const id = discussionId();
+    if (id !== currentId) {
+      currentId = id;
+      data = null;
+      if (id) req('GET', '/api/hooey/dating-privacy/' + id).then((res: any) => { data = res.data; render(); }, () => render());
+    }
+    render();
+  }
+  req('GET', '/api/hooey/dating-privacy/status').then((res: any) => { status = res.data; render(); }, () => {});
+  tick();
+  new MutationObserver(tick).observe(document.body, { childList: true, subtree: true });
+}
+
 (app as any).initializers.add('leungking-residences', () => {
+  try { initDatingPrivacy(); } catch (e) { /* never break boot */ }
   // Guide residents who have not set a nickname yet (random backend
   // username, shown as 新邻居) to set one; once per browser session.
   try {

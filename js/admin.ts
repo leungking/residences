@@ -657,6 +657,8 @@ class ResidencesAdminPage extends ExtensionPage {
     body.allow_unbound_invites = !!this.settings.allow_unbound_invites;
     body.default_invite_max_uses = parseInt(this.settings.default_invite_max_uses, 10) || 1;
     body.default_invite_expires_days = parseInt(this.settings.default_invite_expires_days, 10) || 0;
+    body.dating_privacy_enabled = !!this.settings.dating_privacy_enabled;
+    body.dating_tag_slug = (this.settings.dating_tag_slug || 'dating').trim();
     req('PATCH', '/api/hooey/admin/settings', body).then(
       (res: any) => {
         this.settings = res.data || null;
@@ -731,6 +733,16 @@ class ResidencesAdminPage extends ExtensionPage {
         (v) => { this.settings.default_invite_max_uses = v; }),
       inputRow('邀请码默认有效天数（0 为不限）', this.settings.default_invite_expires_days,
         (v) => { this.settings.default_invite_expires_days = v; }),
+      m('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '12px' } }, [
+        m('input', {
+          type: 'checkbox',
+          checked: !!this.settings.dating_privacy_enabled,
+          onchange: (e: any) => { this.settings.dating_privacy_enabled = !!e.target.checked; },
+        }),
+        '开启单身姻缘隐私（默认仅认证住户可见，联系方式默认隐藏）',
+      ]),
+      inputRow('单身姻缘板块 slug', this.settings.dating_tag_slug || 'dating',
+        (v) => { this.settings.dating_tag_slug = v; }),
       m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.saveSettings() }, '保存设置'),
       check
         ? m('div', { style: 'margin-top:20px;' }, [
