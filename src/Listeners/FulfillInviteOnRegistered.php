@@ -26,6 +26,15 @@ use Illuminate\Database\Capsule\Manager as DB;
  * Group assignment resolves through GroupResolver (setting, else the
  * group named 认证住户 / 商家 / 物业服务). Owner codes grant the
  * resident group.
+ *
+ * Merchant codes: when the merchant-certification table exists
+ * (group-buy extension), the account is marked 待补齐
+ * (hooey_merchant_certs.status='incomplete') and does NOT join the
+ * merchant group yet — no merchant badge, no merchant-board posting,
+ * no clear-price fields. Completing the shop profile on
+ * /merchant-cert approves it automatically (the code itself is the
+ * certification; no second manual review) and joins the group then.
+ * Without that table the merchant group is granted as before.
  */
 class FulfillInviteOnRegistered
 {
@@ -93,8 +102,26 @@ class FulfillInviteOnRegistered
                     'residence_id' => $effectiveResidenceId,
                 ]);
 
-                $groupKey = $invite->type === 'owner' ? 'resident' : $invite->type;
-                $this->service->grantMappedGroup($user, $groupKey);
+                if ($invite->type === 'merchant'
+                    && DB::schema()->hasTable('hooey_merchant_certs')) {
+                    $exists = DB::table('hooey_merchant_certs')
+                        ->where('user_id', $user->id)->exists();
+                    if (! $exists) {
+                        DB::table('hooey_merchant_certs')->insert([
+                            'user_id' => $user->id,
+                            'shop_name' => '',
+                            'category' => '',
+                            'contact' => '',
+                            'intro' => null,
+                            'status' => 'incomplete',
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]);
+                    }
+                } else {
+                    $groupKey = $invite->type === 'owner' ? 'resident' : $invite->type;
+                    $this->service->grantMappedGroup($user, $groupKey);
+                }
 
                 Audit::log((int) $user->id, 'invite_redeem', (int) $user->id,
                     $effectiveResidenceId, $inviteId, ['type' => $invite->type]);
