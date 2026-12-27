@@ -929,104 +929,6 @@ class CorrectionSection extends Component {
 }
 
 
-// Dating privacy settings for the actor's own posts, on /my-houses.
-// Per-post visibility + contact, same save endpoint as the in-post card.
-class DatingPrivacySection extends Component {
-  loading: boolean = true;
-  items: any[] = [];
-  enabled: boolean = true;
-  tagSlug: string = 'dating';
-  drafts: Record<number, any> = {};
-  saving: number | null = null;
-  saved: number | null = null;
-
-  oninit(vnode: any) {
-    super.oninit(vnode);
-    if (!(app as any).session.user) { this.loading = false; return; }
-    (app as any).request({ method: 'GET', url: '/api/hooey/dating-privacy/mine', errorHandler: () => {} })
-      .then((res: any) => {
-        this.enabled = !res.data || res.data.enabled !== false;
-        this.tagSlug = (res.data && res.data.tag_slug) || 'dating';
-        this.items = (res.data && res.data.items) || [];
-        this.items.forEach((it: any) => {
-          this.drafts[it.discussion_id] = {
-            visibility: it.visibility || 'certified',
-            show_contact: !!it.show_contact,
-            contact: it.contact || '',
-          };
-        });
-        this.loading = false;
-        m.redraw();
-      }, () => { this.loading = false; m.redraw(); });
-  }
-
-  save(it: any) {
-    const d = this.drafts[it.discussion_id];
-    this.saving = it.discussion_id;
-    this.saved = null;
-    m.redraw();
-    (app as any).request({
-      method: 'POST',
-      url: '/api/hooey/dating-privacy/' + it.discussion_id,
-      body: { visibility: d.visibility, show_contact: !!d.show_contact, contact: String(d.contact || '').trim() },
-      errorHandler: () => {},
-    }).then(() => {
-      this.saving = null;
-      this.saved = it.discussion_id;
-      m.redraw();
-    }, (e: any) => {
-      this.saving = null;
-      m.redraw();
-      window.alert((e && e.response && e.response.errors && e.response.errors[0] && e.response.errors[0].detail) || '保存失败。');
-    });
-  }
-
-  view() {
-    if (!this.enabled) return null;
-    return m('div.HooeyDatingPrivacy', { id: 'dating-privacy', style: 'margin-top:24px;' }, [
-      m('h3', { style: 'font-size:18px;' }, '单身姻缘隐私'),
-      m('p', { style: 'font-size:14px; color:var(--muted-color);' },
-        '默认仅认证住户可见，联系方式默认隐藏。逐帖设置：'),
-      this.loading
-        ? m('p', '加载中…')
-        : this.items.length
-          ? this.items.map((it: any) => {
-              const d = this.drafts[it.discussion_id];
-              return m('div', { key: it.discussion_id, style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:12px; margin-bottom:10px; font-size:16px;' }, [
-                m('a', { href: '/d/' + it.discussion_id + (it.slug ? '-' + it.slug : '') }, it.title),
-                m('div', { style: 'display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px;' }, [
-                  m('label', ['可见范围 ', m('select', {
-                    value: d.visibility,
-                    onchange: (e: any) => { d.visibility = e.target.value; },
-                  }, [
-                    m('option', { value: 'certified' }, '仅认证住户'),
-                    m('option', { value: 'public' }, '公开'),
-                  ])]),
-                  m('label', [m('input', {
-                    type: 'checkbox', checked: d.show_contact,
-                    onchange: (e: any) => { d.show_contact = e.target.checked; },
-                  }), ' 显示联系方式']),
-                  m('input', {
-                    maxlength: 200, placeholder: '联系方式', value: d.contact,
-                    style: 'flex:1; min-width:160px;',
-                    oninput: (e: any) => { d.contact = e.target.value; },
-                  }),
-                  m('button.Button', {
-                    type: 'button', disabled: this.saving === it.discussion_id,
-                    onclick: () => this.save(it),
-                  }, this.saving === it.discussion_id ? '保存中…' : '保存隐私'),
-                  this.saved === it.discussion_id ? m('span', '已保存') : null,
-                ]),
-              ]);
-            })
-          : m('p', { style: 'font-size:16px;' }, [
-              '暂无单身姻缘帖。',
-              m('a', { href: '/t/' + this.tagSlug }, '去单身姻缘发帖 →'),
-            ]),
-    ]);
-  }
-}
-
 // NOTE: Flarum 2.x DefaultResolver only accepts Component subclasses (or lazy
 // imports) as route components. A plain object component is treated as an
 // async import, called as a function, and the resulting error silently
@@ -1094,7 +996,10 @@ class MyHousesPage extends Component {
         m(LinkButton, { href: (app as any).route('hooey.mortgage') }, '房贷计算 →'),
         m('p', { style: 'font-size:16px; line-height:1.8;' },
           '你还没有已认证房屋。完成认证后可见房屋信息与贷款方案。仅本人可见。'),
-        m(DatingPrivacySection),
+        m('p', { style: 'font-size:16px; margin-top:24px;' }, [
+          '单身姻缘帖隐私设置已移到 ',
+          m('a', { href: '/dating-cert' }, '我的单身认证 →'),
+        ]),
         m(CorrectionSection, { houses: this.houses }),
       ]));
     }
@@ -1113,7 +1018,10 @@ class MyHousesPage extends Component {
           ])
         )
       ),
-      m(DatingPrivacySection),
+      m('p', { style: 'font-size:16px; margin-top:24px;' }, [
+          '单身姻缘帖隐私设置已移到 ',
+          m('a', { href: '/dating-cert' }, '我的单身认证 →'),
+        ]),
         m(CorrectionSection, { houses: this.houses }),
     ]));
   }
@@ -1178,106 +1086,7 @@ class MyHousesSection extends Component {
 }
 
 
-// Dating-board privacy card + posting hint. Server-side visibility
-// scoping is the enforcement; this only shows state/controls to
-// viewers who may already see the discussion.
-function initDatingPrivacy() {
-  const esc = (s: any) => String(s == null ? '' : s).replace(/[&<>"']/g, (c: string) =>
-    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]);
-  let currentId: number | null = null;
-  let data: any = null;
-  let status: any = null;
-  const req = (method: string, url: string, body?: any) =>
-    (app as any).request({ method, url, body, errorHandler: () => {} });
-  function discussionId(): number | null {
-    const mm = window.location.pathname.match(/^\/d\/(\d+)(?:[-/]|$)/);
-    return mm ? parseInt(mm[1], 10) : null;
-  }
-  function render() {
-    // Posting hint in composer when the dating board is chosen.
-    document.querySelectorAll('.Composer').forEach((box: any) => {
-      if (box.querySelector('.hooey-dating-hint')) return;
-      if ((box.textContent || '').includes('单身姻缘')) {
-        const hint = document.createElement('div');
-        hint.className = 'hooey-dating-hint';
-        hint.style.cssText = 'padding:8px 12px;font-size:13px;color:var(--muted-color)';
-        hint.textContent = '单身姻缘帖默认仅认证住户可见，联系方式默认隐藏；发帖后可在帖内改可见范围并开启联系方式。';
-        box.appendChild(hint);
-      }
-    });
-    const id = discussionId();
-    const old = document.getElementById('hooey-dating-card');
-    if (!id || !data || data.discussion_id !== id || !data.is_dating || data.enabled === false) {
-      if (old) old.remove();
-      // Tag page banner for everyone: privacy entry point.
-      if (status && status.enabled &&
-          window.location.pathname === '/t/' + (status.tag_slug || 'dating')) {
-        const host = document.querySelector('.IndexPage-toolbar, .DiscussionList');
-        if (host && !document.getElementById('hooey-dating-tag-hint')) {
-          const hint = document.createElement('div');
-          hint.id = 'hooey-dating-tag-hint';
-          hint.style.cssText = 'padding:12px;font-size:14px;border:1px solid var(--control-bg,#e3e8ea);border-left:4px solid #c2417a;border-radius:8px;margin:0 0 14px';
-          const note = status.is_certified
-            ? '单身姻缘隐私：默认仅认证住户可见，联系方式默认隐藏。'
-            : (status.logged_in ? '单身姻缘仅认证住户可见，请先完成房屋认证。' : '单身姻缘仅认证住户可见，请先登录并完成房屋认证。');
-          hint.innerHTML = esc(note) + ' <a href="/my-houses#dating-privacy">我的姻缘帖隐私设置 →</a>';
-          host.parentNode?.insertBefore(hint, host);
-        }
-      }
-      return;
-    }
-    const host = document.querySelector('.DiscussionPage-stream .PostStream') || document.querySelector('.PostStream');
-    if (!host || !host.parentNode) return;
-    const label = data.visibility === 'public' ? '公开' : '仅认证住户可见';
-    let html = '<div style="border:1px solid var(--control-bg,#e3e8ea);border-left:4px solid #c2417a;border-radius:8px;padding:10px 14px;margin:0 0 14px">' +
-      '<strong>单身姻缘</strong> <span>' + label + '</span>' +
-      (data.contact ? ' <span>联系方式：' + esc(data.contact) + '</span>' : ' <span>联系方式未公开</span>');
-    if (data.can_edit) {
-      html += '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px">' +
-        '<label>可见范围 <select id="hooey-dating-visibility">' +
-        '<option value="certified"' + (data.visibility !== 'public' ? ' selected' : '') + '>仅认证住户</option>' +
-        '<option value="public"' + (data.visibility === 'public' ? ' selected' : '') + '>公开</option></select></label>' +
-        '<label><input type="checkbox" id="hooey-dating-show"' + (data.show_contact ? ' checked' : '') + '> 显示联系方式</label>' +
-        '<input id="hooey-dating-contact" maxlength="200" placeholder="联系方式" value="' + esc(data.contact || '') + '">' +
-        '<button type="button" class="Button" id="hooey-dating-save">保存隐私</button></div>';
-    }
-    html += '</div>';
-    let root = document.getElementById('hooey-dating-card');
-    if (!root) {
-      root = document.createElement('div');
-      root.id = 'hooey-dating-card';
-      host.parentNode.insertBefore(root, host);
-    }
-    if ((root as any).dataset.html !== html) {
-      root.innerHTML = html;
-      (root as any).dataset.html = html;
-      const save = document.getElementById('hooey-dating-save');
-      if (save) save.addEventListener('click', () => {
-        req('POST', '/api/hooey/dating-privacy/' + id, {
-          visibility: (document.getElementById('hooey-dating-visibility') as any)?.value || 'certified',
-          show_contact: !!(document.getElementById('hooey-dating-show') as any)?.checked,
-          contact: ((document.getElementById('hooey-dating-contact') as any)?.value || '').trim(),
-        }).then((res: any) => { data = res.data; render(); },
-          (e: any) => window.alert((e && e.response && e.response.errors && e.response.errors[0] && e.response.errors[0].detail) || '保存失败。'));
-      });
-    }
-  }
-  function tick() {
-    const id = discussionId();
-    if (id !== currentId) {
-      currentId = id;
-      data = null;
-      if (id) req('GET', '/api/hooey/dating-privacy/' + id).then((res: any) => { data = res.data; render(); }, () => render());
-    }
-    render();
-  }
-  req('GET', '/api/hooey/dating-privacy/status').then((res: any) => { status = res.data; render(); }, () => {});
-  tick();
-  new MutationObserver(tick).observe(document.body, { childList: true, subtree: true });
-}
-
 (app as any).initializers.add('leungking-residences', () => {
-  try { initDatingPrivacy(); } catch (e) { /* never break boot */ }
   // Guide residents who have not set a nickname yet (random backend
   // username, shown as 新邻居) to set one; once per browser session.
   try {

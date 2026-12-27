@@ -64,8 +64,6 @@ class AdminSettingsController implements RequestHandlerInterface
         $data['allow_unbound_invites'] = $this->groups->allowUnboundInvites();
         $data['default_invite_max_uses'] = max(1, min(100, (int) $this->settings->get('hooey-residences.default_invite_max_uses', 1)));
         $data['default_invite_expires_days'] = max(0, min(3650, (int) $this->settings->get('hooey-residences.default_invite_expires_days', 0)));
-        $data['dating_privacy_enabled'] = (string) $this->settings->get('hooey-residences.dating_privacy_enabled', '1') !== '0';
-        $data['dating_tag_slug'] = (string) $this->settings->get('hooey-residences.dating_tag_slug', 'dating');
         $data['self_check'] = $this->selfCheck();
 
         return $data;
@@ -229,21 +227,6 @@ class AdminSettingsController implements RequestHandlerInterface
             $changes[$field] = ['from' => $old, 'to' => $value];
         }
 
-        if (array_key_exists('dating_privacy_enabled', $input)) {
-            $on = ! empty($input['dating_privacy_enabled']);
-            $old = $this->settings->get('hooey-residences.dating_privacy_enabled');
-            $this->settings->set('hooey-residences.dating_privacy_enabled', $on ? '1' : '0');
-            $changes['dating_privacy_enabled'] = ['from' => $old, 'to' => $on];
-        }
-        if (array_key_exists('dating_tag_slug', $input)) {
-            $slug = trim((string) $input['dating_tag_slug']);
-            if ($slug === '' || ! preg_match('/^[a-z0-9-]+$/', $slug)) {
-                return $this->error('单身姻缘板块 slug 不正确。');
-            }
-            $old = $this->settings->get('hooey-residences.dating_tag_slug');
-            $this->settings->set('hooey-residences.dating_tag_slug', $slug);
-            $changes['dating_tag_slug'] = ['from' => $old, 'to' => $slug];
-        }
 
         if ($changes !== []) {
             Audit::log($actorId, 'settings_change', null, null, null, $changes);

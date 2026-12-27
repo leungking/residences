@@ -1,11 +1,6 @@
 <?php
 
 use Flarum\Api\Context;
-use Flarum\Discussion\Discussion;
-use Flarum\Post\Post;
-use Hooey\Residences\Access\ScopeDatingDiscussionVisibility;
-use Hooey\Residences\Access\ScopeDatingPostVisibility;
-use Hooey\Residences\Api\Controllers\DatingPrivacyController;
 use Flarum\Api\Resource\UserResource;
 use Flarum\Api\Schema;
 use Flarum\Extend;
@@ -54,8 +49,6 @@ return [
         ->default('hooey-residences.allow_unbound_invites', 0)
         ->default('hooey-residences.default_invite_max_uses', 1)
         ->default('hooey-residences.default_invite_expires_days', 0)
-        ->default('hooey-residences.dating_privacy_enabled', '1')
-        ->default('hooey-residences.dating_tag_slug', 'dating')
         // Resolved resident group id for the forum badge dedupe, so
         // JS never hardcodes a site group id. Falls back to the group
         // named 认证住户 when the setting is unset/unsafe/missing.
@@ -67,10 +60,6 @@ return [
 
     (new Extend\Routes('api'))
         ->get('/hooey/my-residences', 'hooey.my-residences', MyResidencesController::class)
-        ->get('/hooey/dating-privacy/status', 'hooey.dating-privacy.status', DatingPrivacyController::class)
-        ->get('/hooey/dating-privacy/mine', 'hooey.dating-privacy.mine', DatingPrivacyController::class)
-        ->get('/hooey/dating-privacy/{id:\d+}', 'hooey.dating-privacy.show', DatingPrivacyController::class)
-        ->post('/hooey/dating-privacy/{id:\d+}', 'hooey.dating-privacy.update', DatingPrivacyController::class)
         ->get('/hooey/residences/search', 'hooey.residences.search', SearchResidencesController::class)
         ->post('/hooey/invite/lookup', 'hooey.invite.lookup', InviteLookupController::class)
         ->post('/hooey/house-login', 'hooey.house-login', HouseLoginController::class)
@@ -92,19 +81,6 @@ return [
         ->post('/hooey/admin/residence-corrections/{id}/{action:approve|reject}', 'hooey.admin.residence-corrections.review', AdminResidenceCorrectionsController::class)
         ->get('/hooey/admin/settings', 'hooey.admin.settings', AdminSettingsController::class)
         ->patch('/hooey/admin/settings', 'hooey.admin.settings.update', AdminSettingsController::class),
-
-    // Closures, not class-strings: core wraps class-string scopers in
-    // a by-reference variadic closure, which fatals when a caller
-    // passes a literal ability (Post::whereVisibleToInDiscussion).
-    (new Extend\ModelVisibility(Discussion::class))
-        ->scopeAll(function ($actor, $query, $ability = 'view') {
-            resolve(ScopeDatingDiscussionVisibility::class)($actor, $query, $ability);
-        }),
-
-    (new Extend\ModelVisibility(Post::class))
-        ->scopeAll(function ($actor, $query, $ability = 'view') {
-            resolve(ScopeDatingPostVisibility::class)($actor, $query, $ability);
-        }),
 
     (new Extend\Console())
         ->command(ImportHousesCommand::class)

@@ -4,7 +4,7 @@
       "Hooey\\Residences\\": "src/"
     }
   },
-  "description": "Housing data, residence-bound invite-code registration, certification corrections and dating-board privacy (certified residents only, contact hidden by default) for the community forum.",
+  "description": "Housing data, residence-bound invite-code registration and certification corrections for the community forum.",
   "extra": {
     "flarum-extension": {
       "icon": {
@@ -26,5 +26,5 @@
     "php": "^8.3"
   },
   "type": "flarum-extension",
-  "version": "1.5.4"
+  "version": "1.5.5"
 }
