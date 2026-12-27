@@ -996,10 +996,6 @@ class MyHousesPage extends Component {
         m(LinkButton, { href: (app as any).route('hooey.mortgage') }, '房贷计算 →'),
         m('p', { style: 'font-size:16px; line-height:1.8;' },
           '你还没有已认证房屋。完成认证后可见房屋信息与贷款方案。仅本人可见。'),
-        m('p', { style: 'font-size:16px; margin-top:24px;' }, [
-          '单身姻缘帖隐私设置已移到 ',
-          m('a', { href: '/dating-cert' }, '我的单身认证 →'),
-        ]),
         m(CorrectionSection, { houses: this.houses }),
       ]));
     }
@@ -1018,10 +1014,6 @@ class MyHousesPage extends Component {
           ])
         )
       ),
-      m('p', { style: 'font-size:16px; margin-top:24px;' }, [
-          '单身姻缘帖隐私设置已移到 ',
-          m('a', { href: '/dating-cert' }, '我的单身认证 →'),
-        ]),
         m(CorrectionSection, { houses: this.houses }),
     ]));
   }
