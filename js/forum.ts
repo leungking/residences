@@ -1370,12 +1370,12 @@ function initDatingPrivacy() {
     items.add(
       'my-houses',
       m(LinkButton, { icon: 'fas fa-home', href: (app as any).route('hooey.my-houses') }, '我的房屋'),
-      60
+      90
     );
     items.add(
       'my-repairs',
       m(LinkButton, { icon: 'fas fa-tools', href: (app as any).route('hooey.repairs') }, '我的维修单'),
-      55
+      89
     );
   });
 
