@@ -12,6 +12,7 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 /**
  * GET  /api/hooey/dating-privacy/status  enabled/logged_in/is_certified/tag_slug
+ * GET  /api/hooey/dating-privacy/mine    actor's own dating posts + privacy
  * GET  /api/hooey/dating-privacy/{id}    privacy state for one discussion
  * POST /api/hooey/dating-privacy/{id}    {visibility, show_contact, contact} author/admin
  * Contact is returned only when the author turned it on (and the
@@ -34,6 +35,32 @@ class DatingPrivacyController implements RequestHandlerInterface
                 'logged_in' => ! $actor->isGuest(),
                 'is_certified' => $this->privacy->isCertified($actor),
                 'tag_slug' => $this->privacy->tagSlug(),
+            ]]);
+        }
+        if (str_ends_with($path, '/mine')) {
+            if ($actor->isGuest()) return $this->error('请先登录。', 403);
+            $rows = DB::table('discussions')
+                ->join('discussion_tag', 'discussion_tag.discussion_id', '=', 'discussions.id')
+                ->join('tags', 'tags.id', '=', 'discussion_tag.tag_id')
+                ->leftJoin('hooey_dating_privacy', 'hooey_dating_privacy.discussion_id', '=', 'discussions.id')
+                ->where('tags.slug', $this->privacy->tagSlug())
+                ->where('discussions.user_id', $actor->id)
+                ->whereNull('discussions.hidden_at')
+                ->orderByDesc('discussions.created_at')
+                ->get(['discussions.id', 'discussions.title', 'discussions.slug',
+                    'hooey_dating_privacy.visibility', 'hooey_dating_privacy.show_contact',
+                    'hooey_dating_privacy.contact']);
+            return new JsonResponse(['data' => [
+                'enabled' => $this->privacy->enabled(),
+                'tag_slug' => $this->privacy->tagSlug(),
+                'items' => $rows->map(fn ($r) => [
+                    'discussion_id' => (int) $r->id,
+                    'title' => (string) $r->title,
+                    'slug' => (string) $r->slug,
+                    'visibility' => $r->visibility ? (string) $r->visibility : 'certified',
+                    'show_contact' => (bool) $r->show_contact,
+                    'contact' => $r->contact,
+                ])->values()->all(),
             ]]);
         }
         $id = (int) Arr::get($request->getAttribute('routeParameters'), 'id');

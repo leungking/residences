@@ -68,6 +68,7 @@ return [
     (new Extend\Routes('api'))
         ->get('/hooey/my-residences', 'hooey.my-residences', MyResidencesController::class)
         ->get('/hooey/dating-privacy/status', 'hooey.dating-privacy.status', DatingPrivacyController::class)
+        ->get('/hooey/dating-privacy/mine', 'hooey.dating-privacy.mine', DatingPrivacyController::class)
         ->get('/hooey/dating-privacy/{id:\d+}', 'hooey.dating-privacy.show', DatingPrivacyController::class)
         ->post('/hooey/dating-privacy/{id:\d+}', 'hooey.dating-privacy.update', DatingPrivacyController::class)
         ->get('/hooey/residences/search', 'hooey.residences.search', SearchResidencesController::class)

@@ -47,6 +47,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     save.click(); await sleep(100);
   }
   check('save POST public+contact', calls.some(c => c.method === 'POST' && c.body && c.body.visibility === 'public' && c.body.show_contact === true));
+  check('my-houses dating section in bundle', code.includes('dating-privacy/mine') && code.includes('单身姻缘隐私'));
+  check('tag banner entry in bundle', code.includes('我的姻缘帖隐私设置') && code.includes('/my-houses#dating-privacy'));
   console.log(failures ? failures + ' FAILURES' : 'ALL PASS');
   process.exit(failures ? 1 : 0);
 })();
