@@ -92,11 +92,18 @@ return [
         ->get('/hooey/admin/settings', 'hooey.admin.settings', AdminSettingsController::class)
         ->patch('/hooey/admin/settings', 'hooey.admin.settings.update', AdminSettingsController::class),
 
+    // Closures, not class-strings: core wraps class-string scopers in
+    // a by-reference variadic closure, which fatals when a caller
+    // passes a literal ability (Post::whereVisibleToInDiscussion).
     (new Extend\ModelVisibility(Discussion::class))
-        ->scopeAll(ScopeDatingDiscussionVisibility::class),
+        ->scopeAll(function ($actor, $query, $ability = 'view') {
+            resolve(ScopeDatingDiscussionVisibility::class)($actor, $query, $ability);
+        }),
 
     (new Extend\ModelVisibility(Post::class))
-        ->scopeAll(ScopeDatingPostVisibility::class),
+        ->scopeAll(function ($actor, $query, $ability = 'view') {
+            resolve(ScopeDatingPostVisibility::class)($actor, $query, $ability);
+        }),
 
     (new Extend\Console())
         ->command(ImportHousesCommand::class)
