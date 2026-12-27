@@ -40,6 +40,7 @@ class RolesController implements RequestHandlerInterface
             'is_certified_resident' => $this->roles->isCertifiedResident($actor),
             'roles' => $this->roles->myStatus($actor),
             'guest_access' => $this->roles->guestAccess($actor),
+            'hoa_member' => $this->roles->hoaMemberStatus($actor),
         ]]);
     }
 }

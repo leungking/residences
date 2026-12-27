@@ -1152,6 +1152,14 @@ class MyRolesPage extends Component {
               !this.data.is_certified_resident
                 ? m('p', '楼栋联络员、业委会筹备组、小区志愿者仅认证住户可申请。')
                 : null,
+              m('div', { style: card }, [
+                m('strong', '业委会成员'),
+                m('div', { style: 'color:var(--muted-color); margin:4px 0;' }, '由业委会选举产生，结果公示后自动同步。'),
+                m('div', this.data.hoa_member && this.data.hoa_member.active ? '当前身份' : '非业委会成员'),
+                m('div', { style: 'margin-top:6px;' }, [
+                  m(LinkButton, { href: '/elections' }, '我的选举 →'),
+                ]),
+              ]),
               ...(this.data.roles || []).map((r: any) =>
                 m('div', { style: card }, [
                   m('strong', r.label + (r.scope ? '（' + r.scope + '）' : '')),

@@ -29,6 +29,10 @@ class GroupResolver
         'liaison' => ['楼栋联络员'],
         'hoa_prep' => ['业委会筹备组'],
         'volunteer' => ['小区志愿者'],
+        // Read-only status on /my-roles; membership is synced by the
+        // election plugin, never granted here. Not in KEYS, so it
+        // does not appear in admin group settings.
+        'hoa_member' => ['业委会成员'],
     ];
 
     /** Groups the coordinator maintains; reported by the self-check. */

@@ -92,6 +92,17 @@ class RoleService
         return $out;
     }
 
+    /** 业委会成员 status for /my-roles (election-synced, read-only). */
+    public function hoaMemberStatus(User $user): array
+    {
+        $gid = $this->groups->groupId('hoa_member');
+
+        return [
+            'active' => $gid !== null && DB::table('group_user')
+                ->where('user_id', $user->id)->where('group_id', $gid)->exists(),
+        ];
+    }
+
     public function guestAccess(User $user): ?array
     {
         $row = DB::table('hooey_guest_access')->where('user_id', $user->id)->first();
