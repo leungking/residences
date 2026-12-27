@@ -18,13 +18,17 @@ use Flarum\Settings\SettingsRepositoryInterface;
  */
 class GroupResolver
 {
-    public const KEYS = ['resident', 'merchant', 'official'];
+    public const KEYS = ['resident', 'merchant', 'official', 'guest', 'liaison', 'hoa_prep', 'volunteer'];
 
     /** Expected group names per key, tried in order. */
     public const EXPECTED_NAMES = [
         'resident' => ['认证住户'],
         'merchant' => ['商家'],
         'official' => ['物业服务', '物业', '公务'],
+        'guest' => ['临时受邀人员'],
+        'liaison' => ['楼栋联络员'],
+        'hoa_prep' => ['业委会筹备组'],
+        'volunteer' => ['小区志愿者'],
     ];
 
     /** Groups the coordinator maintains; reported by the self-check. */

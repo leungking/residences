@@ -7,6 +7,7 @@ const TYPE_LABELS: Record<string, string> = {
   resident: '住户码',
   merchant: '商家码',
   official: '公务码',
+  guest: '限时码',
 };
 const STATUS_LABELS: Record<string, string> = {
   unused: '未用',
@@ -152,6 +153,7 @@ class ResidencesAdminPage extends ExtensionPage {
   genCount: number = 10;
   genMaxUses: number = 1;
   genDays: string = '';
+  genAccessDays: number = 30;
   genBatch: string = '';
   genHouseQuery: string = '';
   genHouseResults: any[] = [];
@@ -469,6 +471,7 @@ class ResidencesAdminPage extends ExtensionPage {
       expires_days: this.genDays === '' ? null : parseInt(this.genDays, 10),
       residence_id: this.genHouse ? this.genHouse.id : null,
       batch_label: this.genBatch.trim() || null,
+      access_days: this.genType === 'guest' ? this.genAccessDays : null,
     }).then(
       (res: any) => {
         this.invitesGenerating = false;
@@ -532,9 +535,11 @@ class ResidencesAdminPage extends ExtensionPage {
         ]),
         m('div.Form-group', [
           m('label', { style: { display: 'block', marginBottom: '4px' } },
-            (this.genType === 'owner' || this.genType === 'resident')
-              ? '绑定房屋（必填，搜索选择）'
-              : '绑定房屋（可选，搜索选择）'),
+            this.genType === 'guest'
+              ? '绑定房屋（限时码不绑定房屋）'
+              : (this.genType === 'owner' || this.genType === 'resident')
+                ? '绑定房屋（必填，搜索选择）'
+                : '绑定房屋（可选，搜索选择）'),
           m('input.FormControl', {
             type: 'text',
             style: { width: '100%', boxSizing: 'border-box' },
@@ -562,7 +567,9 @@ class ResidencesAdminPage extends ExtensionPage {
         ]),
         inputRow('数量（1-100）', this.genCount, (v) => { this.genCount = parseInt(v, 10) || 0; }),
         inputRow('可用次数', this.genMaxUses, (v) => { this.genMaxUses = parseInt(v, 10) || 0; }),
-        inputRow('有效天数（留空为永不过期）', this.genDays, (v) => { this.genDays = v; }),
+        this.genType === 'guest'
+          ? inputRow('受邀有效天数（1-365，到期自动取消）', this.genAccessDays, (v) => { this.genAccessDays = parseInt(v, 10) || 0; })
+          : inputRow('有效天数（留空为永不过期）', this.genDays, (v) => { this.genDays = v; }),
         inputRow('批次标签（可选，如 2026-12交房第一批）', this.genBatch, (v) => { this.genBatch = v; }),
         m('button.Button.Button--primary', { style: noWrapBtn, disabled: this.invitesGenerating, onclick: () => this.generateInvites() }, this.invitesGenerating ? '生成中…' : '生成'),
         m('p', { style: { color: '#666', marginTop: '8px' } }, '邀请码只存哈希，明文仅在生成时显示一次，请当场保存发放。'),
@@ -604,6 +611,7 @@ class ResidencesAdminPage extends ExtensionPage {
           c.created_by ? fieldLine('生成人', c.created_by.username) : null,
           fieldLine('已用 / 可用', `${c.used_count} / ${c.max_uses}`),
           fieldLine('过期时间', c.expires_at || '永不过期'),
+          c.access_days ? fieldLine('受邀有效天数', String(c.access_days)) : null,
           fieldLine('状态', STATUS_LABELS[c.status] || c.status),
           fieldLine('创建时间', c.created_at || ''),
           c.status === 'unused' || c.status === 'partial'
@@ -874,6 +882,132 @@ class ResidencesAdminPage extends ExtensionPage {
     ]);
   }
 
+
+  // ---------------- roles & temporary guests ----------------
+
+  rolesData: any = null;
+  rolesLoading: boolean = false;
+  rolesError: string | null = null;
+  appointUsername: string = '';
+  appointRole: string = 'liaison';
+  guestExtendDays: number = 30;
+
+  loadRoles() {
+    this.rolesLoading = true;
+    req('GET', '/api/hooey/admin/roles').then(
+      (res: any) => { this.rolesData = res.data || null; this.rolesLoading = false; m.redraw(); },
+      (err: any) => { this.rolesError = errDetail(err, '加载失败。'); this.rolesLoading = false; m.redraw(); }
+    );
+  }
+
+  async roleAction(body: any, confirmMsg?: string) {
+    if (confirmMsg && !(await confirmAction(confirmMsg))) return;
+    this.rolesError = null;
+    req('POST', '/api/hooey/admin/roles', body).then(
+      (res: any) => { this.rolesData = res.data || this.rolesData; m.redraw(); },
+      (err: any) => { this.rolesError = errDetail(err, '操作失败。'); m.redraw(); }
+    );
+  }
+
+  rolesPane() {
+    const d = this.rolesData || { records: [], members: [], guests: [] };
+    const pending = (d.records || []).filter((r: any) => r.status === 'pending');
+    const statusLabels: Record<string, string> = {
+      pending: '待审核', approved: '已通过', rejected: '已驳回', revoked: '已取消',
+      active: '有效', expired: '已到期',
+    };
+    const sourceLabels: Record<string, string> = { apply: '申请', appoint: '任命', system: '自动' };
+    return m('div', [
+      m('h3', '身份与临时受邀'),
+      m('p', '楼栋联络员、业委会筹备组、小区志愿者仅认证住户可申请或任命，无邀请码。临时受邀人员用限时码注册，到期自动取消。'),
+      this.rolesError ? m('div.Alert.Alert--error', this.rolesError) : null,
+      this.rolesLoading ? m('p', '加载中…') : null,
+
+      m('h4', '待审核申请（' + pending.length + '）'),
+      pending.length === 0
+        ? m('p', '暂无待审核申请。')
+        : m('div', pending.map((r: any) =>
+            m('div', { style: cardStyle }, [
+              m('div', { style: { fontWeight: 'bold', marginBottom: '8px' } },
+                r.username + ' 申请 ' + r.role_label + (r.scope ? '（' + r.scope + '）' : '')),
+              r.note ? fieldLine('申请说明', r.note) : null,
+              fieldLine('提交时间', r.created_at || ''),
+              m('div', { style: btnRowStyle }, [
+                m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.roleAction({ action: 'review', id: r.id, decision: 'approve' }) }, '通过'),
+                m('button.Button', { style: noWrapBtn, onclick: () => this.roleAction({ action: 'review', id: r.id, decision: 'reject' }, '确定驳回该申请吗？') }, '驳回'),
+              ]),
+            ])
+          )),
+
+      m('h4', '管理员任命'),
+      m('div', { style: cardStyle }, [
+        inputRow('用户名', this.appointUsername, (v) => { this.appointUsername = v; }, '认证住户的用户名'),
+        m('div.Form-group', [
+          m('label', { style: { display: 'block', marginBottom: '4px' } }, '身份'),
+          m('select.FormControl', { style: SELECT_STYLE, value: this.appointRole, onchange: (e: any) => { this.appointRole = e.target.value; } }, [
+            m('option', { value: 'liaison', style: OPTION_STYLE }, '楼栋联络员'),
+            m('option', { value: 'hoa_prep', style: OPTION_STYLE }, '业委会筹备组'),
+            m('option', { value: 'volunteer', style: OPTION_STYLE }, '小区志愿者'),
+          ]),
+        ]),
+        m('button.Button.Button--primary', {
+          style: noWrapBtn,
+          onclick: () => this.roleAction({ action: 'appoint', username: this.appointUsername.trim(), role: this.appointRole }),
+        }, '任命'),
+      ]),
+
+      m('h4', '当前身份成员（' + (d.members || []).length + '）'),
+      (d.members || []).length === 0
+        ? m('p', '暂无。')
+        : m('div', d.members.map((mm: any) =>
+            m('div', { style: cardStyle }, [
+              m('div', { style: { fontWeight: 'bold' } }, mm.username + ' · ' + mm.role_label),
+              m('div', { style: btnRowStyle }, [
+                m('button.Button', {
+                  style: noWrapBtn,
+                  onclick: () => this.roleAction({ action: 'revoke', user_id: mm.user_id, role: mm.role }, '确定取消 ' + mm.username + ' 的' + mm.role_label + '身份吗？'),
+                }, '取消身份'),
+              ]),
+            ])
+          )),
+
+      m('h4', '临时受邀人员（' + (d.guests || []).length + '）'),
+      (d.guests || []).length === 0
+        ? m('p', '暂无。生成限时码后，注册者会出现在这里。')
+        : m('div', [
+            inputRow('延期天数', this.guestExtendDays, (v) => { this.guestExtendDays = parseInt(v, 10) || 30; }),
+            ...d.guests.map((g: any) =>
+              m('div', { style: cardStyle }, [
+                m('div', { style: { fontWeight: 'bold', marginBottom: '8px' } }, g.username),
+                fieldLine('状态', statusLabels[g.status] || g.status),
+                fieldLine('到期', g.expires_at || ''),
+                m('div', { style: btnRowStyle }, [
+                  m('button.Button', { style: noWrapBtn, onclick: () => this.roleAction({ action: 'guest-extend', user_id: g.user_id, days: this.guestExtendDays }) }, '延期'),
+                  g.status === 'active'
+                    ? m('button.Button', { style: noWrapBtn, onclick: () => this.roleAction({ action: 'guest-revoke', user_id: g.user_id }, '确定立即取消 ' + g.username + ' 的临时受邀资格吗？') }, '立即取消')
+                    : null,
+                ]),
+              ])
+            ),
+          ]),
+
+      m('h4', '申请审核记录'),
+      (d.records || []).length === 0
+        ? m('p', '暂无记录。')
+        : m('div', d.records.map((r: any) =>
+            m('div', { style: cardStyle }, [
+              m('div', { style: { fontWeight: 'bold', marginBottom: '8px' } },
+                r.username + ' · ' + r.role_label + (r.scope ? '（' + r.scope + '）' : '')),
+              fieldLine('状态', (statusLabels[r.status] || r.status) + ' · ' + (sourceLabels[r.source] || r.source)),
+              r.note ? fieldLine('申请说明', r.note) : null,
+              r.review_note ? fieldLine('审核备注', r.review_note) : null,
+              r.reviewer ? fieldLine('审核人', r.reviewer) : null,
+              fieldLine('时间', r.created_at || ''),
+            ])
+          )),
+    ]);
+  }
+
   // ---------------- page shell ----------------
 
   switchTab(tab: string) {
@@ -882,6 +1016,7 @@ class ResidencesAdminPage extends ExtensionPage {
     if (tab === 'corrections' && !this.correctionsMeta) this.loadCorrections();
     if (tab === 'settings' && !this.settings) this.loadSettings();
     if (tab === 'eligibility' && !this.eligibility) this.loadEligibility();
+    if (tab === 'roles' && !this.rolesData) this.loadRoles();
   }
 
   content() {
@@ -893,12 +1028,14 @@ class ResidencesAdminPage extends ExtensionPage {
         m('button.Button' + (this.tab === 'corrections' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('corrections') }, '认证纠错'),
         m('button.Button' + (this.tab === 'settings' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('settings') }, '设置'),
         m('button.Button' + (this.tab === 'eligibility' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('eligibility') }, '投票资格'),
+        m('button.Button' + (this.tab === 'roles' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('roles') }, '身份与临时受邀'),
       ]),
       this.tab === 'houses' ? this.housesPane() : null,
       this.tab === 'invites' ? this.invitesPane() : null,
       this.tab === 'corrections' ? this.correctionsPane() : null,
       this.tab === 'settings' ? this.settingsPane() : null,
       this.tab === 'eligibility' ? this.eligibilityPane() : null,
+      this.tab === 'roles' ? this.rolesPane() : null,
     ]);
   }
 }

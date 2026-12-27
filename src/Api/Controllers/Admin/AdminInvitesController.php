@@ -79,6 +79,7 @@ class AdminInvitesController implements RequestHandlerInterface
             'assigned_residence' => $code->assignedResidence
                 ? $code->assignedResidence->toApiArray() : null,
             'batch_label' => $code->batch_label,
+            'access_days' => $code->access_days ? (int) $code->access_days : null,
             'created_by' => $code->creator
                 ? ['id' => (int) $code->creator->id, 'username' => $code->creator->username]
                 : null,

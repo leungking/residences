@@ -10,3 +10,5 @@ leungking-residences:
     my_houses: My houses
     verified_badge: Verified
     correction: Certification correction
+    settings:
+      notify_role_label: Notify me about role applications and decisions (in-site)

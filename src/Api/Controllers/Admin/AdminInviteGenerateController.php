@@ -38,6 +38,7 @@ class AdminInviteGenerateController implements RequestHandlerInterface
         $residenceId = isset($input['residence_id']) && (int) $input['residence_id'] > 0
             ? (int) $input['residence_id'] : null;
         $batchLabel = trim((string) ($input['batch_label'] ?? ''));
+        $accessDays = isset($input['access_days']) ? (int) $input['access_days'] : 30;
 
         if (! in_array($type, InviteCode::TYPES, true)) {
             return $this->error('邀请码类型无效。');
@@ -50,6 +51,16 @@ class AdminInviteGenerateController implements RequestHandlerInterface
         }
         if (mb_strlen($batchLabel) > 100) {
             return $this->error('批次标签不能超过 100 字。');
+        }
+
+        if ($type === 'guest') {
+            // 限时码: never house-bound, access window is mandatory
+            // and the code itself expires with it.
+            if ($accessDays < 1 || $accessDays > 365) {
+                return $this->error('限时码有效天数须在 1-365 之间。');
+            }
+            $residenceId = null;
+            $expiresDays = $accessDays;
         }
 
         $residence = null;
@@ -80,6 +91,7 @@ class AdminInviteGenerateController implements RequestHandlerInterface
                 'assigned_residence_id' => $residenceId,
                 'created_by' => (int) $actor->id,
                 'batch_label' => $batchLabel !== '' ? $batchLabel : null,
+                'access_days' => $type === 'guest' ? $accessDays : null,
             ]);
 
             Audit::log((int) $actor->id, 'invite_generate', null, $residenceId,
@@ -97,6 +109,7 @@ class AdminInviteGenerateController implements RequestHandlerInterface
                 'status' => 'unused',
                 'assigned_residence' => $residence ? $residence->toApiArray() : null,
                 'batch_label' => $code->batch_label,
+                'access_days' => $code->access_days ? (int) $code->access_days : null,
             ];
         }
 

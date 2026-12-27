@@ -4,7 +4,7 @@
       "Hooey\\Residences\\": "src/"
     }
   },
-  "description": "Housing data, residence-bound invite-code registration and certification corrections for the community forum.",
+  "description": "Housing data, residence-bound invite-code registration, certification corrections, additional resident roles (building liaison / HOA-prep / volunteer, certified residents only, apply-or-appoint) and time-limited guest invite codes with automatic expiry.",
   "extra": {
     "flarum-extension": {
       "icon": {
@@ -26,5 +26,5 @@
     "php": "^8.3"
   },
   "type": "flarum-extension",
-  "version": "1.5.7"
+  "version": "1.6.0"
 }

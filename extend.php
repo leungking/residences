@@ -16,6 +16,11 @@ use Hooey\Residences\Api\Controllers\Admin\AdminResidencesController;
 use Hooey\Residences\Api\Controllers\Admin\AdminSelfCheckController;
 use Hooey\Residences\Api\Controllers\Admin\AdminSettingsController;
 use Hooey\Residences\Api\Controllers\MyResidencesController;
+use Hooey\Residences\Api\Controllers\RolesController;
+use Hooey\Residences\Api\Controllers\Admin\AdminRolesController;
+use Hooey\Residences\Console\RoleCleanupCommand;
+use Hooey\Residences\Console\RoleCleanupSchedule;
+use Hooey\Residences\Notification\RoleBlueprint;
 use Hooey\Residences\Api\Controllers\ResidenceCorrectionsController;
 use Hooey\Residences\Api\Controllers\SearchResidencesController;
 use Hooey\Residences\Api\Controllers\HouseCandidatesController;
@@ -34,7 +39,8 @@ return [
     (new Extend\Frontend('forum'))
         ->js(__DIR__.'/js/dist/forum.js')
         ->css(__DIR__.'/less/forum.less')
-        ->route('/my-houses', 'hooey.my-houses'),
+        ->route('/my-houses', 'hooey.my-houses')
+        ->route('/my-roles', 'hooey.my-roles'),
 
     (new Extend\Frontend('admin'))
         ->js(__DIR__.'/js/dist/admin.js'),
@@ -45,6 +51,10 @@ return [
         ->default('hooey-residences.group_resident', '')
         ->default('hooey-residences.group_merchant', '')
         ->default('hooey-residences.group_official', '')
+        ->default('hooey-residences.group_guest', '')
+        ->default('hooey-residences.group_liaison', '')
+        ->default('hooey-residences.group_hoa_prep', '')
+        ->default('hooey-residences.group_volunteer', '')
         ->default('hooey-residences.max_members_per_house', 4)
         ->default('hooey-residences.allow_unbound_invites', 0)
         ->default('hooey-residences.default_invite_max_uses', 1)
@@ -60,6 +70,10 @@ return [
 
     (new Extend\Routes('api'))
         ->get('/hooey/my-residences', 'hooey.my-residences', MyResidencesController::class)
+        ->get('/hooey/my-roles', 'hooey.my-roles', RolesController::class)
+        ->post('/hooey/my-roles', 'hooey.my-roles.apply', RolesController::class)
+        ->get('/hooey/admin/roles', 'hooey.admin.roles', AdminRolesController::class)
+        ->post('/hooey/admin/roles', 'hooey.admin.roles.action', AdminRolesController::class)
         ->get('/hooey/residences/search', 'hooey.residences.search', SearchResidencesController::class)
         ->post('/hooey/invite/lookup', 'hooey.invite.lookup', InviteLookupController::class)
         ->post('/hooey/house-login', 'hooey.house-login', HouseLoginController::class)
@@ -84,7 +98,12 @@ return [
 
     (new Extend\Console())
         ->command(ImportHousesCommand::class)
-        ->command(GenerateInvitesCommand::class),
+        ->command(GenerateInvitesCommand::class)
+        ->command(RoleCleanupCommand::class)
+        ->schedule(RoleCleanupCommand::class, RoleCleanupSchedule::class),
+
+    (new Extend\Notification())
+        ->type(RoleBlueprint::class, ['alert']),
 
     (new Extend\Event())
         ->listen(Saving::class, ValidateInviteOnSaving::class)

@@ -10,3 +10,5 @@ leungking-residences:
     my_houses: 我的房屋
     verified_badge: 已认证
     correction: 认证纠错
+    settings:
+      notify_role_label: 身份申请与审核结果提醒我（站内通知）

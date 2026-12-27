@@ -5,6 +5,8 @@ import User from 'flarum/common/models/User';
 import LinkButton from 'flarum/common/components/LinkButton';
 import PostsUserPage from 'flarum/forum/components/PostsUserPage';
 import SessionDropdown from 'flarum/forum/components/SessionDropdown';
+import Notification from 'flarum/forum/components/Notification';
+import NotificationGrid from 'flarum/forum/components/NotificationGrid';
 import m from 'mithril';
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -12,6 +14,7 @@ const SOURCE_LABELS: Record<string, string> = {
   resident: '住户码',
   merchant: '商家码',
   official: '公务码',
+  guest: '限时码',
 };
 
 // One shared house-line format, used by both /my-houses and the
@@ -1078,6 +1081,144 @@ class MyHousesSection extends Component {
 }
 
 
+
+// 我的身份: additional roles on top of 认证住户 (楼栋联络员 /
+// 业委会筹备组 / 小区志愿者). No invite code for these — certified
+// residents apply here, admins approve/appoint in the backend.
+// 临时受邀人员 see their access expiry here.
+const ROLE_STATUS_LABELS: Record<string, string> = {
+  pending: '待审核', approved: '已通过', rejected: '已驳回', revoked: '已取消',
+};
+
+class MyRolesPage extends Component {
+  loading: boolean = true;
+  data: any = null;
+  error: string | null = null;
+  notes: Record<string, string> = {};
+  applying: string | null = null;
+
+  oninit(vnode: any) {
+    super.oninit(vnode);
+    if (!(app as any).session.user) {
+      this.error = '请先登录后查看。';
+      this.loading = false;
+      return;
+    }
+    this.load();
+  }
+
+  load() {
+    (app as any).request({ method: 'GET', url: '/api/hooey/my-roles' }).then(
+      (res: any) => { this.data = res.data || null; this.loading = false; m.redraw(); },
+      () => { this.error = '加载失败，请刷新重试。'; this.loading = false; m.redraw(); }
+    );
+  }
+
+  apply(role: string) {
+    if (this.applying) return;
+    this.applying = role;
+    this.error = null;
+    (app as any).request({
+      method: 'POST', url: '/api/hooey/my-roles',
+      body: { role, note: (this.notes[role] || '').trim() || null },
+    }).then(
+      (res: any) => { this.data = res.data || this.data; this.applying = null; m.redraw(); },
+      (err: any) => {
+        this.applying = null;
+        this.error = (err && err.response && err.response.errors && err.response.errors[0] && err.response.errors[0].detail) || '申请失败。';
+        m.redraw();
+      }
+    );
+  }
+
+  view() {
+    const card = 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:14px; margin-bottom:12px; background:var(--control-bg);';
+    return m('div.container', { style: 'max-width:760px; margin:20px auto; padding:0 12px;' }, [
+      m('h2', '我的身份'),
+      this.error ? m('div.Alert.Alert--error', this.error) : null,
+      this.loading
+        ? m('p', '加载中…')
+        : !this.data
+          ? null
+          : [
+              this.data.guest_access
+                ? m('div', { style: card }, [
+                    m('strong', '临时受邀人员'),
+                    m('div', this.data.guest_access.status === 'active'
+                      ? '有效期至 ' + String(this.data.guest_access.expires_at).slice(0, 10)
+                      : '已到期或已取消'),
+                  ])
+                : null,
+              !this.data.is_certified_resident
+                ? m('p', '楼栋联络员、业委会筹备组、小区志愿者仅认证住户可申请。')
+                : null,
+              ...(this.data.roles || []).map((r: any) =>
+                m('div', { style: card }, [
+                  m('strong', r.label + (r.scope ? '（' + r.scope + '）' : '')),
+                  m('div', { style: 'color:var(--muted-color); margin:4px 0;' }, r.description),
+                  r.active
+                    ? m('div', '当前身份')
+                    : r.status === 'pending'
+                      ? m('div', '待审核')
+                      : [
+                          r.status ? m('div', (ROLE_STATUS_LABELS[r.status] || r.status) + (r.review_note ? '：' + r.review_note : '')) : null,
+                          this.data.is_certified_resident
+                            ? m('div', [
+                                m('input.FormControl', {
+                                  type: 'text', placeholder: '申请说明（选填）',
+                                  style: 'width:100%; box-sizing:border-box; margin:6px 0;',
+                                  value: this.notes[r.role] || '',
+                                  oninput: (e: any) => { this.notes[r.role] = e.target.value; },
+                                }),
+                                m('button.Button.Button--primary', {
+                                  disabled: this.applying === r.role,
+                                  onclick: () => this.apply(r.role),
+                                }, this.applying === r.role ? '提交中…' : '申请'),
+                              ])
+                            : null,
+                        ],
+                ])
+              ),
+            ],
+    ]);
+  }
+}
+
+
+const ROLE_NOTIF_LABELS: Record<string, string> = {
+  liaison: '楼栋联络员', hoa_prep: '业委会筹备组', volunteer: '小区志愿者', guest: '临时受邀人员',
+};
+
+class ResidenceRoleNotification extends (Notification as any) {
+  view(vnode: any) {
+    const v: any = super.view(vnode);
+    if (v && v.attrs) {
+      v.attrs.avatar = m('span.Avatar.SystemNotificationAvatar', {
+        title: '系统通知', 'aria-label': '系统通知',
+        style: 'background:linear-gradient(135deg,#0e7c86,#0a5c66);color:#fff;',
+      }, m('i.fas.fa-bell', { 'aria-hidden': 'true' }));
+    }
+    return v;
+  }
+  icon() { return 'fas fa-id-badge'; }
+  href() { return '/my-roles'; }
+  content() {
+    const c = this.attrs.notification.content() || {};
+    const label = ROLE_NOTIF_LABELS[c.role] || '身份';
+    return c.status === 'pending' ? label + '申请待审核'
+      : c.status === 'approved' ? label + '已通过'
+      : c.status === 'rejected' ? label + '申请被驳回'
+      : c.status === 'revoked' ? label + '已取消'
+      : c.status === 'expired' ? '临时受邀已到期'
+      : c.status === 'extended' ? '临时受邀已延期'
+      : label + '状态更新';
+  }
+  excerpt() {
+    const c = this.attrs.notification.content() || {};
+    return c.status === 'pending' && c.applicant_name ? '申请人：' + c.applicant_name : (c.note || '');
+  }
+}
+
 (app as any).initializers.add('leungking-residences', () => {
   // Guide residents who have not set a nickname yet (random backend
   // username, shown as 新邻居) to set one; once per browser session.
@@ -1104,6 +1245,20 @@ class MyHousesSection extends Component {
     path: '/my-houses',
     component: MyHousesPage,
   };
+  (app as any).routes['hooey.my-roles'] = {
+    path: '/my-roles',
+    component: MyRolesPage,
+  };
+  try {
+    (app as any).notificationComponents.residenceRole = ResidenceRoleNotification;
+    extend((NotificationGrid as any).prototype, 'notificationTypes', function (items: any) {
+      items.add('residenceRole', {
+        name: 'residenceRole',
+        icon: 'fas fa-id-badge',
+        label: (app as any).translator.trans('leungking-residences.forum.settings.notify_role_label'),
+      });
+    });
+  } catch (e) { /* best-effort */ }
 
   // Verified-resident badge: shown next to the author on posts and on
   // the user profile card (both render user.badges()). Boolean only,
@@ -1172,6 +1327,11 @@ class MyHousesSection extends Component {
       'my-houses',
       m(LinkButton, { icon: 'fas fa-home', href: (app as any).route('hooey.my-houses') }, '我的房屋'),
       90
+    );
+    items.add(
+      'my-roles',
+      m(LinkButton, { icon: 'fas fa-id-badge', href: (app as any).route('hooey.my-roles') }, '我的身份'),
+      86
     );
     items.add(
       'my-repairs',

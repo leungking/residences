@@ -123,6 +123,20 @@ class FulfillInviteOnRegistered
                     $this->service->grantMappedGroup($user, $groupKey);
                 }
 
+                if ($invite->type === 'guest') {
+                    // 限时码: record the access window; the daily job
+                    // removes the group when it ends.
+                    $days = max(1, min(365, (int) ($invite->access_days ?: 30)));
+                    DB::table('hooey_guest_access')->insertOrIgnore([
+                        'user_id' => $user->id,
+                        'invite_code_id' => $inviteId,
+                        'status' => 'active',
+                        'expires_at' => $now->copy()->addDays($days),
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ]);
+                }
+
                 Audit::log((int) $user->id, 'invite_redeem', (int) $user->id,
                     $effectiveResidenceId, $inviteId, ['type' => $invite->type]);
             });

@@ -18,13 +18,14 @@ class InviteCode extends AbstractModel
 
     public $timestamps = true;
 
-    public const TYPES = ['owner', 'resident', 'merchant', 'official'];
+    public const TYPES = ['owner', 'resident', 'merchant', 'official', 'guest'];
 
     protected $casts = [
         'max_uses' => 'integer',
         'used_count' => 'integer',
         'assigned_residence_id' => 'integer',
         'created_by' => 'integer',
+        'access_days' => 'integer',
         'expires_at' => 'datetime',
         'revoked_at' => 'datetime',
     ];
@@ -32,7 +33,7 @@ class InviteCode extends AbstractModel
     protected $fillable = [
         'code', 'code_hint', 'type', 'max_uses', 'used_count',
         'expires_at', 'revoked_at', 'assigned_residence_id',
-        'created_by', 'batch_label',
+        'created_by', 'batch_label', 'access_days',
     ];
 
     public function status(): string
