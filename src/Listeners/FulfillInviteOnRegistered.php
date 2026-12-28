@@ -81,10 +81,12 @@ class FulfillInviteOnRegistered
 
                 $invite = InviteCode::findOrFail($inviteId);
 
-                // Bound code is authoritative even if the stash drifted.
-                $effectiveResidenceId = $invite->assigned_residence_id
-                    ? (int) $invite->assigned_residence_id
-                    : $residenceId;
+                // Only resident links bind a house (assigned wins);
+                // owner links use the registrant-picked room; merchant/
+                // official/guest never grant house membership.
+                $effectiveResidenceId = $invite->type === 'resident'
+                    ? ($invite->assigned_residence_id ? (int) $invite->assigned_residence_id : null)
+                    : ($invite->type === 'owner' ? $residenceId : null);
 
                 if ($effectiveResidenceId !== null) {
                     // Throws DomainException at the per-house cap,

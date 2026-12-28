@@ -16,7 +16,8 @@ use Psr\Http\Server\RequestHandlerInterface;
  * Admin invite generation. Owner codes are universal by default
  * (unbound; registrant picks their room, no review) and may still be
  * bound to one house. Resident codes MUST be bound to a residence.
- * Merchant/official codes may optionally be bound. Plaintext codes
+ * Only resident codes are house-bound; owner (universal), merchant,
+ * official and guest codes never bind a house. Plaintext codes
  * are returned exactly once, here; only their hashes are stored.
  */
 class AdminInviteGenerateController implements RequestHandlerInterface
@@ -55,6 +56,12 @@ class AdminInviteGenerateController implements RequestHandlerInterface
             return $this->error('批次标签不能超过 100 字。');
         }
 
+        if ($type !== 'resident') {
+            // Only resident invite links bind a house. Owner links are
+            // universal (registrant picks room); merchant/official/guest
+            // never bind, even if a residence_id was sent.
+            $residenceId = null;
+        }
         if ($type === 'guest') {
             // 限时邀请链接: never house-bound, access window is mandatory
             // and the code itself expires with it.

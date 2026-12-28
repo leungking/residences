@@ -163,7 +163,7 @@ class ResidencesAdminPage extends ExtensionPage {
   invitesStatus: string = '';
   invitesPage: number = 1;
   invitesError: string | null = null;
-  genType: string = 'resident';
+  genType: string = 'owner';
   genCount: number = 10;
   genMaxUses: number = 1;
   genDays: string = '';
@@ -560,7 +560,7 @@ class ResidencesAdminPage extends ExtensionPage {
       count: this.genCount,
       max_uses: this.genMaxUses,
       expires_days: this.genDays === '' ? null : parseInt(this.genDays, 10),
-      residence_id: this.genHouse ? this.genHouse.id : null,
+      residence_id: this.genType === 'resident' && this.genHouse ? this.genHouse.id : null,
       batch_label: this.genBatch.trim() || null,
       access_days: this.genType === 'guest' ? this.genAccessDays : null,
     }).then(
@@ -621,18 +621,11 @@ class ResidencesAdminPage extends ExtensionPage {
         m('strong', '生成邀请链接'),
         m('div.Form-group', [
           m('label', { style: { display: 'block', marginBottom: '4px' } }, '类型'),
-          m('select.FormControl', { style: SELECT_STYLE, value: this.genType, onchange: (e: any) => { this.genType = e.target.value; } },
+          m('select.FormControl', { style: SELECT_STYLE, value: this.genType, onchange: (e: any) => { this.genType = e.target.value; this.genHouse = null; this.genHouseQuery = ''; this.genHouseResults = []; } },
             Object.keys(TYPE_LABELS).map((t) => m('option', { value: t, style: OPTION_STYLE }, TYPE_LABELS[t]))),
         ]),
-        m('div.Form-group', [
-          m('label', { style: { display: 'block', marginBottom: '4px' } },
-            this.genType === 'guest'
-              ? '绑定房屋（限时邀请链接不绑定房屋）'
-              : this.genType === 'resident'
-                ? '绑定房屋（必填，搜索选择）'
-                : this.genType === 'owner'
-                  ? '绑定房屋（通用业主邀请链接不绑定，注册时自选房号）'
-                  : '绑定房屋（可选，搜索选择）'),
+        this.genType === 'resident' ? m('div.Form-group', [
+          m('label', { style: { display: 'block', marginBottom: '4px' } }, '绑定房屋（搜索选择）'),
           m('input.FormControl', {
             type: 'text',
             style: { width: '100%', boxSizing: 'border-box' },
@@ -657,7 +650,7 @@ class ResidencesAdminPage extends ExtensionPage {
                   }, h.label || `${h.community}${h.building}${h.unit}${h.room_no}`)
                 ))
             : null,
-        ]),
+        ]) : null,
         inputRow('数量（1-100）', this.genCount, (v) => { this.genCount = parseInt(v, 10) || 0; }),
         inputRow('可用次数', this.genMaxUses, (v) => { this.genMaxUses = parseInt(v, 10) || 0; }),
         this.genType === 'guest'
@@ -705,7 +698,7 @@ class ResidencesAdminPage extends ExtensionPage {
         m('div', { style: cardStyle }, [
           m('div', { style: { fontWeight: 'bold', fontFamily: 'monospace', marginBottom: '8px', wordBreak: 'break-all' } }, c.code),
           fieldLine('类型', TYPE_LABELS[c.type] || c.type),
-          fieldLine('绑定房屋', c.assigned_residence ? c.assigned_residence.label : (c.type === 'owner' ? '通用业主邀请链接（注册自选房号）' : '未绑定')),
+          c.type === 'resident' ? fieldLine('绑定房屋', c.assigned_residence ? c.assigned_residence.label : '未绑定') : null,
           c.batch_label ? fieldLine('批次', c.batch_label) : null,
           c.created_by ? fieldLine('生成人', c.created_by.username) : null,
           fieldLine('已用 / 可用', `${c.used_count} / ${c.max_uses}`),

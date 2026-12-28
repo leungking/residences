@@ -9,8 +9,9 @@ use Hooey\Residences\Residence;
 use Illuminate\Console\Command;
 
 /**
- * Generate invite codes from the CLI. Owner/resident codes require
- * --residence=<id> (bound to that house). Plaintext is printed once;
+ * Generate invite codes from the CLI. Only resident codes require
+ * --residence=<id> (bound to that house); owner/merchant/official
+ * codes never bind a house. Plaintext is printed once;
  * only hashes are stored.
  */
 class GenerateInvitesCommand extends Command
@@ -20,10 +21,10 @@ class GenerateInvitesCommand extends Command
         {--count=10 : how many codes to generate}
         {--max-uses=1 : max redemptions per code}
         {--expires= : days from now until expiry, empty = never expires}
-        {--residence= : residence id to bind the codes to (required for owner/resident)}
+        {--residence= : residence id to bind resident codes to (required for resident only)}
         {--batch= : batch label recorded on the codes}';
 
-    protected $description = 'Generate invite codes (owner/resident codes must be bound to a residence)';
+    protected $description = 'Generate invite links (only resident links bind a residence)';
 
     public function handle(): int
     {
@@ -39,8 +40,11 @@ class GenerateInvitesCommand extends Command
             ? (int) $residenceId : null;
         $residence = null;
 
-        if (in_array($type, ['owner', 'resident'], true) && $residenceId === null) {
-            $this->error('owner/resident codes must be bound: pass --residence=<id>.');
+        if ($type !== 'resident') {
+            $residenceId = null;
+        }
+        if ($type === 'resident' && $residenceId === null) {
+            $this->error('resident links must be bound: pass --residence=<id>.');
             return 1;
         }
         if ($residenceId !== null) {

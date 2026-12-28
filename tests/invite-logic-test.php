@@ -58,5 +58,16 @@ check('universal owner code still needs a room', ! $r['ok']);
 $r = InviteLogic::resolveResidence(null, 7, true, false, 'resident');
 check('unbound resident code rejected', ! $r['ok']);
 
+$r = InviteLogic::resolveResidence(42, null, false, false, 'merchant');
+check('merchant bound legacy ignored', $r['ok'] && $r['residence_id'] === null);
+$r = InviteLogic::resolveResidence(42, 7, false, false, 'official');
+check('official bound legacy ignored', $r['ok'] && $r['residence_id'] === null);
+$r = InviteLogic::resolveResidence(42, null, false, false, 'guest');
+check('guest bound legacy ignored', $r['ok'] && $r['residence_id'] === null);
+$r = InviteLogic::resolveResidence(42, 7, true, false, 'owner');
+check('owner legacy assignment ignored, picks own', $r['ok'] && $r['residence_id'] === 7);
+$r = InviteLogic::resolveResidence(42, null, true, false, 'resident');
+check('resident bound house wins', $r['ok'] && $r['residence_id'] === 42);
+
 echo $failures === 0 ? "\nALL PASS\n" : "\n$failures FAILURES\n";
 exit($failures === 0 ? 0 : 1);

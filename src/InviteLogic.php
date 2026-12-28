@@ -91,6 +91,15 @@ class InviteLogic
         bool $allowUnbound,
         string $type = ''
     ): array {
+        // Only resident links bind a house. Owner links are universal
+        // (registrant picks room; any legacy assignment is ignored);
+        // merchant/official/guest never certify a house.
+        if (in_array($type, ['merchant', 'official', 'guest'], true)) {
+            return ['ok' => true, 'residence_id' => null, 'error' => null];
+        }
+        if ($type === 'owner') {
+            $assignedResidenceId = null;
+        }
         if ($assignedResidenceId !== null && $assignedResidenceId > 0) {
             if ($requestedResidenceId !== null && $requestedResidenceId > 0
                 && $requestedResidenceId !== $assignedResidenceId) {

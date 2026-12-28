@@ -37,7 +37,8 @@ class InviteLookupController implements RequestHandlerInterface
         if (! $invite || $invite->revoked_at !== null || $invite->isExpired() || $invite->isExhausted()) {
             return new JsonResponse(['data' => ['valid' => false]]);
         }
-        $house = $invite->assigned_residence_id ? $invite->assignedResidence()->first() : null;
+        // Only resident links carry a bound house to pre-select.
+        $house = $invite->type === 'resident' && $invite->assigned_residence_id ? $invite->assignedResidence()->first() : null;
 
         return new JsonResponse(['data' => [
             'valid' => true,
