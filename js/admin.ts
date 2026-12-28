@@ -16,6 +16,10 @@ const STATUS_LABELS: Record<string, string> = {
   expired: '过期',
   revoked: '已作废',
 };
+function inviteLink(code: string): string {
+  return window.location.origin + '/?invite=' + encodeURIComponent(code);
+}
+
 const CORRECTION_STATUS_LABELS: Record<string, string> = {
   pending: '待审核',
   approved: '已通过',
@@ -659,14 +663,20 @@ class ResidencesAdminPage extends ExtensionPage {
           : inputRow('有效天数（留空为永不过期）', this.genDays, (v) => { this.genDays = v; }),
         inputRow('批次标签（可选，如 2026-12交房第一批）', this.genBatch, (v) => { this.genBatch = v; }),
         m('button.Button.Button--primary', { style: noWrapBtn, disabled: this.invitesGenerating, onclick: () => this.generateInvites() }, this.invitesGenerating ? '生成中…' : '生成'),
-        m('p', { style: { color: '#666', marginTop: '8px' } }, '邀请码只存哈希，明文仅在生成时显示一次，请当场保存发放。'),
+        m('p', { style: { color: '#666', marginTop: '8px' } }, '邀请链接仅在生成时显示一次，请当场复制保存发放。'),
       ]),
       this.generatedCodes.length
         ? m('div', { style: 'border:1px solid #15803d; border-radius:6px; padding:12px; margin-bottom:12px;' }, [
-            m('strong', '刚生成的邀请码（明文仅显示这一次，请立即复制保存）'),
+            m('strong', '刚生成的邀请链接（仅显示这一次，请立即复制保存，点开直接注册）'),
             ...this.generatedCodes.map((c: any) =>
-              m('div', { style: { fontFamily: 'monospace', wordBreak: 'break-all', marginTop: '6px' } },
-                c.code + (c.assigned_residence ? `  ← ${c.assigned_residence.label}` : ''))
+              m('div', { style: { marginTop: '6px' } }, [
+                m('div', { style: { fontFamily: 'monospace', wordBreak: 'break-all' } },
+                  inviteLink(c.code) + (c.assigned_residence ? `  ← ${c.assigned_residence.label}` : '')),
+                m('button.Button', {
+                  style: noWrapBtn,
+                  onclick: () => { try { navigator.clipboard.writeText(inviteLink(c.code)); } catch (e) {} },
+                }, '复制邀请链接'),
+              ])
             ),
             m('div', { style: btnRowStyle }, [
               m('button.Button', { style: noWrapBtn, onclick: () => { this.generatedCodes = []; } }, '已保存，关闭'),

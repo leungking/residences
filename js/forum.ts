@@ -17,6 +17,21 @@ const SOURCE_LABELS: Record<string, string> = {
   guest: '限时码',
 };
 
+// Invite links carry the code in ?invite=; opening one (guest) pops
+// the sign-up modal with the code applied in the background — the
+// sign-up form itself shows no invite-code field.
+function inviteLink(code: string): string {
+  return window.location.origin + '/?invite=' + encodeURIComponent(code);
+}
+
+function pendingInviteCode(): string {
+  try {
+    return sessionStorage.getItem('hooey-invite-code') || '';
+  } catch (e) {
+    return '';
+  }
+}
+
 // One shared house-line format, used by both /my-houses and the
 // profile-page section so the two can never drift apart.
 const ROLE_LABELS: Record<string, string> = { owner: '业主', family: '家属', tenant: '租户' };
@@ -996,7 +1011,7 @@ class ResidentInviteSection extends Component {
     const cap = this.data.cap || 6;
     const statusLabels: Record<string, string> = { unused: '未用', partial: '部分已用', used: '已用', expired: '已过期', revoked: '已作废' };
     return m('div.HooeyResidentInvites', { style: 'margin-top:24px; border-top:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding-top:16px;' }, [
-      m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '生成住户码'),
+      m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '生成住户邀请链接'),
       m('p', { style: 'font-size:16px; line-height:1.8; margin:0 0 10px;' },
         '住户码给家人住户注册用，注册后为住户身份，没有业委会投票权。每户最多 ' + cap + ' 个账号（含业主），住户码只能用一次、' + (this.data.valid_days || 30) + ' 天有效。'),
       this.error ? m('p', { style: 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-size:16px;' }, this.error) : null,
@@ -1015,21 +1030,21 @@ class ResidentInviteSection extends Component {
             + '，还可生成 ' + (this.data.houses[0].remaining === null ? '不限' : this.data.houses[0].remaining + ' 个')),
       m('button.Button.Button--primary', {
         type: 'button', disabled: this.busy, onclick: () => this.generate(),
-      }, this.busy ? '生成中…' : '生成住户码'),
+      }, this.busy ? '生成中…' : '生成住户邀请链接'),
       this.generated
         ? m('div', { style: 'margin-top:12px; border:1px solid color-mix(in srgb, #15803d 55%, transparent); border-radius:8px; padding:12px; font-size:16px;' }, [
-            m('div', '住户码（只显示这一次，请复制发给家人）：'),
-            m('div', { style: 'font-family:monospace; font-size:20px; word-break:break-all; margin:6px 0;' }, this.generated.code),
-            m('button.Button', {
+            m('div', '住户邀请链接（只显示这一次，请复制发给家人，点开直接注册）：'),
+            m('div', { style: 'font-family:monospace; font-size:16px; word-break:break-all; margin:6px 0;' }, inviteLink(this.generated.code)),
+            m('button.Button.Button--primary', {
               type: 'button',
-              onclick: () => { try { navigator.clipboard.writeText(this.generated.code); } catch (e) {} },
-            }, '复制'),
+              onclick: () => { try { navigator.clipboard.writeText(inviteLink(this.generated.code)); } catch (e) {} },
+            }, '复制邀请链接'),
             m('span', { style: 'margin-left:8px; color:var(--muted-color);' }, '有效期至 ' + String(this.generated.expires_at).slice(0, 10)),
           ])
         : null,
       (this.data.codes || []).length
         ? m('div', { style: 'margin-top:16px;' }, [
-            m('h4', { style: 'font-size:16px; margin:0 0 8px;' }, '我生成的住户码'),
+            m('h4', { style: 'font-size:16px; margin:0 0 8px;' }, '我生成的住户邀请'),
             ...this.data.codes.map((c: any) =>
               m('div', { key: c.id, style: 'display:flex; flex-wrap:wrap; gap:8px; align-items:center; border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:10px; margin-bottom:8px; font-size:16px;' }, [
                 m('span', { style: 'font-family:monospace;' }, c.code_hint),
@@ -1380,6 +1395,36 @@ class ResidenceRoleNotification extends (Notification as any) {
     }
   } catch (e) { /* never break boot */ }
 
+  // Invite link (?invite=CODE, also #invite=CODE): stash the code,
+  // strip it from the address bar so resharing the page does not
+  // leak it, and pop the sign-up modal for guests. Logged-in users
+  // just get the parameter stripped.
+  try {
+    const params = new URLSearchParams(window.location.search);
+    let invite = params.get('invite') || '';
+    if (!invite && window.location.hash) {
+      invite = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('invite') || '';
+    }
+    invite = invite.trim();
+    if (invite) {
+      params.delete('invite');
+      const clean =
+        window.location.pathname +
+        (params.toString() ? '?' + params.toString() : '');
+      window.history.replaceState(null, '', clean);
+      if (!(app as any).session.user) {
+        try { sessionStorage.setItem('hooey-invite-code', invite); } catch (e) {}
+        setTimeout(() => {
+          try {
+            (app as any).modal.show(() =>
+              (window as any).flarum.reg.asyncModuleImport('flarum/forum/components/SignUpModal')
+            );
+          } catch (e) { /* register button still works with the stashed code */ }
+        }, 600);
+      }
+    }
+  } catch (e) { /* never break boot */ }
+
   (app as any).routes['hooey.my-houses'] = {
     path: '/my-houses',
     component: MyHousesPage,
@@ -1615,35 +1660,28 @@ class ResidenceRoleNotification extends (Notification as any) {
       try { items.remove('username'); } catch (e) {}
       try { items.remove('nickname'); } catch (e) {}
 
-      items.add(
-        'hooey-invite',
-        m('div.Form-group', [
-          m('label.label', '邀请码'),
-          m('input.FormControl', {
-            name: 'invite_code',
-            type: 'text',
-            placeholder: '粘贴邀请码',
-            'aria-label': '邀请码',
-            autocomplete: 'off',
-            disabled: this.loading,
-            oninput: (e: any) => {
-              this.inviteCode = e.target.value;
-              this.boundHouse = null;
-              this.residenceId = null;
-              this.residenceLabel = null;
-              if (this.inviteTimer) clearTimeout(this.inviteTimer);
-              this.inviteTimer = setTimeout(() => lookupInvite(this), 450);
-            },
-          }),
-          this.inviteState === 'invalid'
-            ? m('div.HooeyFieldNote', '邀请码不正确或已失效，请核对后再填。')
-            : null,
-          this.inviteState === 'no-house'
-            ? m('div.HooeyFieldNote', '这个邀请码不用选房屋，直接注册即可。')
-            : null,
-        ]),
-        15
-      );
+      // Invite code comes from the invite link in the background;
+      // no invite field is shown on the sign-up form.
+      if (!this.inviteCode) {
+        const pending = pendingInviteCode();
+        if (pending) {
+          this.inviteCode = pending;
+          setTimeout(() => lookupInvite(this), 0);
+        }
+      }
+      if (!this.inviteCode) {
+        items.add(
+          'hooey-invite',
+          m('div.Form-group', [m('div.HooeyFieldNote', '请通过邀请链接注册。')]),
+          15
+        );
+      } else if (this.inviteState === 'invalid') {
+        items.add(
+          'hooey-invite',
+          m('div.Form-group', [m('div.HooeyFieldNote', '邀请链接已失效，请联系发链接的人重新发。')]),
+          15
+        );
+      }
 
       if (this.boundHouse) {
         const h = this.boundHouse;
