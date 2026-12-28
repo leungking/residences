@@ -82,7 +82,8 @@ class ValidateInviteOnSaving
             $invite->assigned_residence_id ? (int) $invite->assigned_residence_id : null,
             $requested,
             $invite->requiresResidence(),
-            $this->groups->allowUnboundInvites()
+            $this->groups->allowUnboundInvites(),
+            (string) $invite->type
         );
 
         if (! $resolved['ok']) {
@@ -104,7 +105,7 @@ class ValidateInviteOnSaving
                 ResidenceMembership::activeCountForHouse($residenceId), $cap
             )) {
                 throw new ValidationException([
-                    'residence_id' => '该房屋已达到认证人数上限（'.$cap.' 人），请联系管理员处理。',
+                    'residence_id' => '该房屋已达到每户账号上限（'.$cap.' 个），请联系管理员处理。',
                 ]);
             }
         }

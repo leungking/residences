@@ -42,6 +42,7 @@ class InviteLookupController implements RequestHandlerInterface
         return new JsonResponse(['data' => [
             'valid' => true,
             'requires_residence' => $invite->requiresResidence(),
+            'type' => $invite->type,
             'residence' => $house ? $house->toApiArray() : null,
         ]]);
     }

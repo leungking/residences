@@ -932,6 +932,120 @@ class CorrectionSection extends Component {
 }
 
 
+
+// Owner-generated resident codes on /my-houses. Declaration is part
+// of the design: resident-code members have no committee vote.
+class ResidentInviteSection extends Component {
+  loading: boolean = true;
+  data: any = null;
+  busy: boolean = false;
+  error: string | null = null;
+  generated: any = null;
+  selectedHouse: string = '';
+
+  oninit(vnode: any) {
+    super.oninit(vnode);
+    this.load();
+  }
+
+  load() {
+    (app as any).request({ method: 'GET', url: '/api/hooey/my-invite-codes' }).then(
+      (res: any) => {
+        this.data = res.data || null;
+        if (this.data && this.data.houses && this.data.houses.length && !this.selectedHouse) {
+          this.selectedHouse = String(this.data.houses[0].residence_id);
+        }
+        this.loading = false;
+        m.redraw();
+      },
+      () => { this.loading = false; m.redraw(); }
+    );
+  }
+
+  generate() {
+    if (this.busy || !this.selectedHouse) return;
+    this.busy = true;
+    this.error = null;
+    (app as any).request({
+      method: 'POST', url: '/api/hooey/my-invite-codes',
+      body: { residence_id: parseInt(this.selectedHouse, 10) },
+    }).then(
+      (res: any) => {
+        this.busy = false;
+        this.data = res.data || this.data;
+        this.generated = (res.data || {}).generated || null;
+        m.redraw();
+      },
+      (err: any) => {
+        this.busy = false;
+        this.error = apiError(err);
+        m.redraw();
+      }
+    );
+  }
+
+  revoke(id: number) {
+    (app as any).request({ method: 'POST', url: '/api/hooey/my-invite-codes/' + id + '/revoke', body: {} }).then(
+      (res: any) => { this.data = res.data || this.data; m.redraw(); },
+      (err: any) => { this.error = apiError(err); m.redraw(); }
+    );
+  }
+
+  view() {
+    if (this.loading || !this.data || !(this.data.houses || []).length) return null;
+    const cap = this.data.cap || 6;
+    const statusLabels: Record<string, string> = { unused: '未用', partial: '部分已用', used: '已用', expired: '已过期', revoked: '已作废' };
+    return m('div.HooeyResidentInvites', { style: 'margin-top:24px; border-top:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding-top:16px;' }, [
+      m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '生成住户码'),
+      m('p', { style: 'font-size:16px; line-height:1.8; margin:0 0 10px;' },
+        '住户码给家人住户注册用，注册后为住户身份，没有业委会投票权。每户最多 ' + cap + ' 个账号（含业主），住户码只能用一次、' + (this.data.valid_days || 30) + ' 天有效。'),
+      this.error ? m('p', { style: 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-size:16px;' }, this.error) : null,
+      this.data.houses.length > 1
+        ? m('div', { style: 'margin-bottom:10px;' }, [
+            m('select', {
+              style: SELECT_STYLE, value: this.selectedHouse,
+              onchange: (e: any) => { this.selectedHouse = e.target.value; },
+            }, this.data.houses.map((h: any) =>
+              m('option', { value: String(h.residence_id) },
+                h.label + '（已有 ' + h.member_count + ' 个账号' + (h.pending_codes ? '，待用住户码 ' + h.pending_codes + ' 个' : '') + '）'))),
+          ])
+        : m('p', { style: 'font-size:16px; margin:0 0 10px; color:var(--muted-color);' },
+            this.data.houses[0].label + '：已有 ' + this.data.houses[0].member_count + ' 个账号'
+            + (this.data.houses[0].pending_codes ? '，待用住户码 ' + this.data.houses[0].pending_codes + ' 个' : '')
+            + '，还可生成 ' + (this.data.houses[0].remaining === null ? '不限' : this.data.houses[0].remaining + ' 个')),
+      m('button.Button.Button--primary', {
+        type: 'button', disabled: this.busy, onclick: () => this.generate(),
+      }, this.busy ? '生成中…' : '生成住户码'),
+      this.generated
+        ? m('div', { style: 'margin-top:12px; border:1px solid color-mix(in srgb, #15803d 55%, transparent); border-radius:8px; padding:12px; font-size:16px;' }, [
+            m('div', '住户码（只显示这一次，请复制发给家人）：'),
+            m('div', { style: 'font-family:monospace; font-size:20px; word-break:break-all; margin:6px 0;' }, this.generated.code),
+            m('button.Button', {
+              type: 'button',
+              onclick: () => { try { navigator.clipboard.writeText(this.generated.code); } catch (e) {} },
+            }, '复制'),
+            m('span', { style: 'margin-left:8px; color:var(--muted-color);' }, '有效期至 ' + String(this.generated.expires_at).slice(0, 10)),
+          ])
+        : null,
+      (this.data.codes || []).length
+        ? m('div', { style: 'margin-top:16px;' }, [
+            m('h4', { style: 'font-size:16px; margin:0 0 8px;' }, '我生成的住户码'),
+            ...this.data.codes.map((c: any) =>
+              m('div', { key: c.id, style: 'display:flex; flex-wrap:wrap; gap:8px; align-items:center; border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:10px; margin-bottom:8px; font-size:16px;' }, [
+                m('span', { style: 'font-family:monospace;' }, c.code_hint),
+                m('span', (c.house_label || '') + ' · ' + (statusLabels[c.status] || c.status)
+                  + (c.expires_at ? ' · 至 ' + String(c.expires_at).slice(0, 10) : '')),
+                c.status === 'unused'
+                  ? m('button.Button', { type: 'button', onclick: () => this.revoke(c.id) }, '作废')
+                  : null,
+              ])),
+          ])
+        : null,
+    ]);
+  }
+}
+
+
 // NOTE: Flarum 2.x DefaultResolver only accepts Component subclasses (or lazy
 // imports) as route components. A plain object component is treated as an
 // async import, called as a function, and the resulting error silently
@@ -1017,6 +1131,7 @@ class MyHousesPage extends Component {
           ])
         )
       ),
+        m(ResidentInviteSection),
         m(CorrectionSection, { houses: this.houses }),
     ]));
   }
@@ -1165,7 +1280,7 @@ class MyRolesPage extends Component {
               !this.data.is_certified_resident
                 ? m('p', '楼栋联络员、业委会筹备组、小区志愿者、业委会成员仅认证住户可申请。')
                 : m('p', { style: 'color:var(--muted-color);' },
-                    '申请后自动在业委会筹备板块发竞选帖，认证住户投票 ' + (cfg.vote_days || 7) + ' 天；赞成至少 ' + (cfg.min_support || 3) + ' 票' + (cfg.require_majority ? '且赞成多于反对' : '') + '则当选，结果在竞选帖公布。'),
+                    '申请后自动在业委会筹备板块发竞选帖，业主投票 ' + (cfg.vote_days || 7) + ' 天；赞成至少 ' + (cfg.min_support || 3) + ' 票' + (cfg.require_majority ? '且赞成多于反对' : '') + '则当选，结果在竞选帖公布。'),
               ...(this.data.roles || []).map((r: any) =>
                 m('div', { style: card }, [
                   m('strong', r.label + (r.scope ? '（' + r.scope + '）' : '')),
@@ -1507,7 +1622,7 @@ class ResidenceRoleNotification extends (Notification as any) {
           m('input.FormControl', {
             name: 'invite_code',
             type: 'text',
-            placeholder: '粘贴邀请码，房屋会自动带出',
+            placeholder: '粘贴邀请码',
             'aria-label': '邀请码',
             autocomplete: 'off',
             disabled: this.loading,
@@ -1540,17 +1655,17 @@ class ResidenceRoleNotification extends (Notification as any) {
               m('i.icon.fas.fa-house.HooeyBoundHouse-icon'),
               m('div', [
                 m('div.HooeyBoundHouse-label', `${h.building}${h.unit} · ${h.room_no}`),
-                m('div.HooeyBoundHouse-note', '已按邀请码自动填好，注册后完成认证'),
+                m('div.HooeyBoundHouse-note', '已按邀请码自动填好'),
               ]),
             ]),
           ]),
           14
         );
-      } else if (this.inviteState === 'search' || !this.inviteCode) {
+      } else if (this.inviteState === 'search') {
         items.add(
           'hooey-residence',
           m('div.Form-group', [
-            m('label.label', '房屋'),
+            m('label.label', '你的房号'),
             m('input.FormControl', {
               name: 'residence_search',
               type: 'text',
@@ -1591,7 +1706,7 @@ class ResidenceRoleNotification extends (Notification as any) {
                   m('i.icon.fas.fa-house.HooeyBoundHouse-icon'),
                   m('div', [
                     m('div.HooeyBoundHouse-label', this.residenceLabel),
-                    m('div.HooeyBoundHouse-note', '已选，须与邀请码绑定的房屋一致'),
+                    m('div.HooeyBoundHouse-note', '登录后显示房号 + 昵称，请填本人房号'),
                   ]),
                 ])
               : null,

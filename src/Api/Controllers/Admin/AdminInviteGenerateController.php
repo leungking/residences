@@ -13,10 +13,11 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
 /**
- * Admin invite generation. Owner/resident codes MUST be bound to a
- * residence (residence_id); merchant/official codes may optionally be
- * bound. Plaintext codes are returned exactly once, here; only their
- * hashes are stored.
+ * Admin invite generation. Owner codes are universal by default
+ * (unbound; registrant picks their room, no review) and may still be
+ * bound to one house. Resident codes MUST be bound to a residence.
+ * Merchant/official codes may optionally be bound. Plaintext codes
+ * are returned exactly once, here; only their hashes are stored.
  */
 class AdminInviteGenerateController implements RequestHandlerInterface
 {
@@ -46,8 +47,9 @@ class AdminInviteGenerateController implements RequestHandlerInterface
         if ($count < 1 || $count > 100) {
             return $this->error('生成数量须在 1-100 之间。');
         }
-        if ($maxUses < 1 || $maxUses > 100) {
-            return $this->error('可用次数须在 1-100 之间。');
+        $maxUsesLimit = $type === 'owner' ? 10000 : 100;
+        if ($maxUses < 1 || $maxUses > $maxUsesLimit) {
+            return $this->error('可用次数须在 1-'.$maxUsesLimit.' 之间。');
         }
         if (mb_strlen($batchLabel) > 100) {
             return $this->error('批次标签不能超过 100 字。');
@@ -64,8 +66,8 @@ class AdminInviteGenerateController implements RequestHandlerInterface
         }
 
         $residence = null;
-        if (in_array($type, ['owner', 'resident'], true) && $residenceId === null) {
-            return $this->error('业主/住户邀请码必须绑定房屋，请先搜索并选择房屋。');
+        if ($type === 'resident' && $residenceId === null) {
+            return $this->error('住户邀请码必须绑定房屋，请先搜索并选择房屋。');
         }
         if ($residenceId !== null) {
             $residence = Residence::find($residenceId);

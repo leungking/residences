@@ -88,7 +88,8 @@ class InviteLogic
         ?int $assignedResidenceId,
         ?int $requestedResidenceId,
         bool $requiresResidence,
-        bool $allowUnbound
+        bool $allowUnbound,
+        string $type = ''
     ): array {
         if ($assignedResidenceId !== null && $assignedResidenceId > 0) {
             if ($requestedResidenceId !== null && $requestedResidenceId > 0
@@ -104,14 +105,18 @@ class InviteLogic
             return ['ok' => true, 'residence_id' => null, 'error' => null];
         }
 
-        if (! $allowUnbound) {
+        // Universal owner code (2026-12-28 design): not bound to a
+        // house; the registrant picks their own room number and is
+        // certified immediately with no review. Logged-in display
+        // name shows room + nickname, so the community supervises.
+        if ($type !== 'owner' && ! $allowUnbound) {
             return ['ok' => false, 'residence_id' => null,
-                'error' => '该邀请码未绑定房屋，已停用，请联系管理员换发绑定房屋的邀请码。'];
+                'error' => '该邀请码未绑定房屋，已停用，请联系管理员换发。'];
         }
 
         if ($requestedResidenceId === null || $requestedResidenceId <= 0) {
             return ['ok' => false, 'residence_id' => null,
-                'error' => '住户类邀请码必须提供有效房屋。'];
+                'error' => $type === 'owner' ? '请选填你的房号。' : '住户类邀请码必须提供有效房屋。'];
         }
 
         return ['ok' => true, 'residence_id' => $requestedResidenceId, 'error' => null];

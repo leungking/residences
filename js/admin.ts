@@ -140,6 +140,14 @@ class ResidencesAdminPage extends ExtensionPage {
   bindUsername: string = '';
   bindResults: any[] = [];
   bindOverrideCap: boolean = false;
+  bindRole: string = 'owner';
+  moveUser: any = null;
+  moveFromHouseId: number | null = null;
+  moveHouseQuery: string = '';
+  moveHouseResults: any[] = [];
+  moveHouse: any = null;
+  moveRole: string = 'owner';
+  moveTimer: any = null;
 
   invites: any[] = [];
   invitesMeta: any = null;
@@ -275,6 +283,7 @@ class ResidencesAdminPage extends ExtensionPage {
   bindUser(houseId: number, userId: number) {
     req('POST', '/api/hooey/admin/residences/' + houseId + '/bind', {
       user_id: userId,
+      role: this.bindRole,
       override_cap: this.bindOverrideCap,
     }).then(
       () => {
@@ -299,6 +308,36 @@ class ResidencesAdminPage extends ExtensionPage {
         this.housesError = '解绑失败。';
         m.redraw();
       }
+    );
+  }
+
+  searchMoveHouses(q: string) {
+    this.moveHouseQuery = q;
+    this.moveHouse = null;
+    if (this.moveTimer) clearTimeout(this.moveTimer);
+    if (q.trim().length < 2) { this.moveHouseResults = []; return; }
+    this.moveTimer = setTimeout(() => {
+      req('GET', '/api/hooey/residences/search?q=' + encodeURIComponent(q.trim())).then(
+        (res: any) => { this.moveHouseResults = res.data || []; m.redraw(); },
+        () => { this.moveHouseResults = []; m.redraw(); }
+      );
+    }, 300);
+  }
+
+  submitMove() {
+    if (!this.moveUser || !this.moveHouse) { this.housesError = '请搜索并选择正确的房号。'; return; }
+    req('POST', '/api/hooey/admin/memberships/move', {
+      user_id: this.moveUser.id,
+      from_residence_id: this.moveFromHouseId,
+      to_residence_id: this.moveHouse.id,
+      role: this.moveRole,
+      override_cap: this.bindOverrideCap,
+    }).then(
+      () => {
+        this.moveUser = null; this.moveFromHouseId = null; this.moveHouse = null;
+        this.moveHouseQuery = ''; this.housesError = null; this.loadHouses();
+      },
+      (err: any) => { this.housesError = errDetail(err, '改房号失败。'); m.redraw(); }
     );
   }
 
@@ -339,6 +378,14 @@ class ResidencesAdminPage extends ExtensionPage {
                 m('button.Button', { style: noWrapBtn, onclick: () => { this.bindHouseId = null; } }, '取消'),
               ]),
             ]),
+            m('div.Form-group', [
+              m('label', { style: { display: 'block', marginBottom: '4px' } }, '身份'),
+              m('select.FormControl', { style: SELECT_STYLE, value: this.bindRole, onchange: (e: any) => { this.bindRole = e.target.value; } }, [
+                m('option', { value: 'owner', style: OPTION_STYLE }, '业主（有业委会投票权）'),
+                m('option', { value: 'family', style: OPTION_STYLE }, '住户（无业委会投票权）'),
+                m('option', { value: 'tenant', style: OPTION_STYLE }, '租户（无业委会投票权）'),
+              ]),
+            ]),
             m('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '8px' } }, [
               m('input', {
                 type: 'checkbox',
@@ -353,6 +400,43 @@ class ResidencesAdminPage extends ExtensionPage {
                 m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.bindUser(this.bindHouseId as number, parseInt(u.id, 10)) }, '绑定'),
               ])
             ),
+          ])
+        : null,
+      this.moveUser
+        ? m('div', { style: 'border:1px solid #ddd; border-radius:6px; padding:12px; margin-bottom:12px;' }, [
+            m('strong', '改房号：' + this.moveUser.username),
+            m('div.Form-group', [
+              m('label', { style: { display: 'block', marginBottom: '4px' } }, '正确的房号（搜索选择）'),
+              m('input.FormControl', {
+                type: 'text', style: { width: '100%', boxSizing: 'border-box' },
+                value: this.moveHouseQuery, placeholder: '搜索楼栋/房号，如 41栋、1002',
+                oninput: (e: any) => this.searchMoveHouses(e.target.value),
+              }),
+              this.moveHouse ? m('div', { style: { marginTop: '4px' } }, '已选：' + (this.moveHouse.label || '')) : null,
+              this.moveHouseResults.length
+                ? m('ul', { style: 'list-style:none; padding:0; margin:4px 0 0; border:1px solid #ddd; max-height:200px; overflow:auto;' },
+                    this.moveHouseResults.map((h: any) => m('li', {
+                      style: 'padding:6px 8px; cursor:pointer;',
+                      onclick: () => { this.moveHouse = h; this.moveHouseQuery = h.label || ''; this.moveHouseResults = []; m.redraw(); },
+                    }, h.label || `${h.community}${h.building}${h.unit}${h.room_no}`)))
+                : null,
+            ]),
+            m('div.Form-group', [
+              m('label', { style: { display: 'block', marginBottom: '4px' } }, '身份'),
+              m('select.FormControl', { style: SELECT_STYLE, value: this.moveRole, onchange: (e: any) => { this.moveRole = e.target.value; } }, [
+                m('option', { value: 'owner', style: OPTION_STYLE }, '业主（有业委会投票权）'),
+                m('option', { value: 'family', style: OPTION_STYLE }, '住户（无业委会投票权）'),
+                m('option', { value: 'tenant', style: OPTION_STYLE }, '租户（无业委会投票权）'),
+              ]),
+            ]),
+            m('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '8px' } }, [
+              m('input', { type: 'checkbox', checked: this.bindOverrideCap, onchange: (e: any) => { this.bindOverrideCap = !!e.target.checked; } }),
+              '超过每户账号上限也改（管理员覆盖）',
+            ]),
+            m('div', { style: btnRowStyle }, [
+              m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.submitMove() }, '确认改房号'),
+              m('button.Button', { style: noWrapBtn, onclick: () => { this.moveUser = null; } }, '取消'),
+            ]),
           ])
         : null,
       this.showHouseForm && this.houseForm
@@ -388,6 +472,7 @@ class ResidencesAdminPage extends ExtensionPage {
                 : m('div', (h.certified_users || []).map((u: any) =>
                     m('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', marginBottom: '4px' } }, [
                       m('span', u.username + (u.role && u.role !== 'owner' ? `（${u.role === 'family' ? '家属' : '租户'}）` : '')),
+                      m('button.Button', { style: noWrapBtn, onclick: () => { this.moveUser = u; this.moveFromHouseId = h.id; this.moveRole = u.role || 'owner'; this.moveHouse = null; this.moveHouseQuery = ''; } }, '改房号'),
                       m('button.Button', { style: noWrapBtn, onclick: () => this.unbindUser(h.id, u.id, u.username) }, '解绑'),
                     ])
                   ))),
@@ -458,8 +543,8 @@ class ResidencesAdminPage extends ExtensionPage {
 
   generateInvites() {
     if (this.invitesGenerating) return;
-    if ((this.genType === 'owner' || this.genType === 'resident') && !this.genHouse) {
-      this.invitesError = '业主/住户邀请码必须绑定房屋，请先搜索并选择房屋。';
+    if (this.genType === 'resident' && !this.genHouse) {
+      this.invitesError = '住户邀请码必须绑定房屋，请先搜索并选择房屋。';
       return;
     }
     this.invitesGenerating = true;
@@ -505,7 +590,7 @@ class ResidencesAdminPage extends ExtensionPage {
     const stats = (this.invitesMeta && this.invitesMeta.stats) || null;
     const total = this.invitesMeta ? this.invitesMeta.total : this.invites.length;
     return m('div', [
-      m('h3', '邀请码管理（邀请码仍由管理员生成发放，用户个人不生成）'),
+      m('h3', '邀请码管理'),
       stats
         ? m('div', { style: 'margin-bottom:12px;' }, [
             m('strong', '统计'),
@@ -537,9 +622,11 @@ class ResidencesAdminPage extends ExtensionPage {
           m('label', { style: { display: 'block', marginBottom: '4px' } },
             this.genType === 'guest'
               ? '绑定房屋（限时码不绑定房屋）'
-              : (this.genType === 'owner' || this.genType === 'resident')
+              : this.genType === 'resident'
                 ? '绑定房屋（必填，搜索选择）'
-                : '绑定房屋（可选，搜索选择）'),
+                : this.genType === 'owner'
+                  ? '绑定房屋（通用业主码不绑定，注册时自选房号）'
+                  : '绑定房屋（可选，搜索选择）'),
           m('input.FormControl', {
             type: 'text',
             style: { width: '100%', boxSizing: 'border-box' },
@@ -606,7 +693,7 @@ class ResidencesAdminPage extends ExtensionPage {
         m('div', { style: cardStyle }, [
           m('div', { style: { fontWeight: 'bold', fontFamily: 'monospace', marginBottom: '8px', wordBreak: 'break-all' } }, c.code),
           fieldLine('类型', TYPE_LABELS[c.type] || c.type),
-          fieldLine('绑定房屋', c.assigned_residence ? c.assigned_residence.label : '未绑定（旧码）'),
+          fieldLine('绑定房屋', c.assigned_residence ? c.assigned_residence.label : (c.type === 'owner' ? '通用业主码（注册自选房号）' : '未绑定')),
           c.batch_label ? fieldLine('批次', c.batch_label) : null,
           c.created_by ? fieldLine('生成人', c.created_by.username) : null,
           fieldLine('已用 / 可用', `${c.used_count} / ${c.max_uses}`),
@@ -725,7 +812,7 @@ class ResidencesAdminPage extends ExtensionPage {
               : '当前未能解析到任何组，该类邀请不会授予组。'),
         ]);
       }),
-      inputRow('每户认证人数上限（0 为不限）', this.settings.max_members_per_house,
+      inputRow('每户账号上限（含业主，0 为不限，默认 6）', this.settings.max_members_per_house,
         (v) => { this.settings.max_members_per_house = v; }),
       m('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '12px' } }, [
         m('input', {
@@ -733,7 +820,7 @@ class ResidencesAdminPage extends ExtensionPage {
           checked: !!this.settings.allow_unbound_invites,
           onchange: (e: any) => { this.settings.allow_unbound_invites = !!e.target.checked; },
         }),
-        '允许未绑定房屋的旧邀请码注册时自选房屋（降低认证可信度，默认关）',
+        '允许未绑定房屋的旧住户码注册时自选房屋（通用业主码不受此开关影响）',
       ]),
       inputRow('邀请码默认可用次数（1-100）', this.settings.default_invite_max_uses,
         (v) => { this.settings.default_invite_max_uses = v; }),

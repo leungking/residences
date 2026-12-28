@@ -46,6 +46,15 @@ class ResidenceService
 
         if ($existing && $existing->status === 'active'
             && ($existing->expires_at === null || $existing->expires_at->isFuture())) {
+            // Role correction (admin bind / owner code after a
+            // resident code): update in place, no extra slot used.
+            if ($existing->role !== $role) {
+                $existing->role = $role;
+                $existing->approved_by = $approvedBy;
+                $existing->save();
+                VerifiedResident::resetCache();
+            }
+
             return $existing;
         }
 
@@ -54,7 +63,7 @@ class ResidenceService
             $count = ResidenceMembership::activeCountForHouse($residenceId);
             if (InviteLogic::capReached($count, $cap)) {
                 throw new \DomainException(
-                    '该房屋已达到认证人数上限（'.$cap.' 人），请联系管理员处理。'
+                    '该房屋已达到每户账号上限（'.$cap.' 个），请联系管理员处理。'
                 );
             }
         }

@@ -53,7 +53,7 @@ class GroupResolver
     {
         $value = $this->settings->get('hooey-residences.max_members_per_house');
 
-        return $value === null || $value === '' ? 4 : max(0, (int) $value);
+        return $value === null || $value === '' ? 6 : max(0, (int) $value);
     }
 
     public function allowUnboundInvites(): bool

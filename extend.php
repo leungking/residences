@@ -16,6 +16,8 @@ use Hooey\Residences\Api\Controllers\Admin\AdminResidencesController;
 use Hooey\Residences\Api\Controllers\Admin\AdminSelfCheckController;
 use Hooey\Residences\Api\Controllers\Admin\AdminSettingsController;
 use Hooey\Residences\Api\Controllers\MyResidencesController;
+use Hooey\Residences\Api\Controllers\MyInviteCodesController;
+use Hooey\Residences\Api\Controllers\Admin\AdminMembershipMoveController;
 use Hooey\Residences\Api\Controllers\RolesController;
 use Hooey\Residences\Api\Controllers\RoleVotesController;
 use Hooey\Residences\Api\Controllers\Admin\AdminRolesController;
@@ -61,7 +63,7 @@ return [
         ->default('hooey-residences.role_vote_min_support', 3)
         ->default('hooey-residences.role_vote_require_majority', 1)
         ->default('hooey-residences.role_election_tag_slug', 'hoa')
-        ->default('hooey-residences.max_members_per_house', 4)
+        ->default('hooey-residences.max_members_per_house', 6)
         ->default('hooey-residences.allow_unbound_invites', 0)
         ->default('hooey-residences.default_invite_max_uses', 1)
         ->default('hooey-residences.default_invite_expires_days', 0)
@@ -76,6 +78,10 @@ return [
 
     (new Extend\Routes('api'))
         ->get('/hooey/my-residences', 'hooey.my-residences', MyResidencesController::class)
+        ->get('/hooey/my-invite-codes', 'hooey.my-invite-codes', MyInviteCodesController::class)
+        ->post('/hooey/my-invite-codes', 'hooey.my-invite-codes.generate', MyInviteCodesController::class)
+        ->post('/hooey/my-invite-codes/{id}/revoke', 'hooey.my-invite-codes.revoke', MyInviteCodesController::class)
+        ->post('/hooey/admin/memberships/move', 'hooey.admin.memberships.move', AdminMembershipMoveController::class)
         ->get('/hooey/my-roles', 'hooey.my-roles', RolesController::class)
         ->post('/hooey/my-roles', 'hooey.my-roles.apply', RolesController::class)
         ->get('/hooey/role-votes', 'hooey.role-votes', RoleVotesController::class)

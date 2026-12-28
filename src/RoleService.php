@@ -113,6 +113,40 @@ class RoleService
             ->where('user_id', $user->id)->where('group_id', $gid)->exists();
     }
 
+    /**
+     * Committee voting right belongs to owners only (2026-12-28):
+     * resident-code members (family/tenant) participate but cannot
+     * vote in committee/role elections. Admins keep the right.
+     */
+    public function isOwner(User $user): bool
+    {
+        if ($user->isAdmin()) {
+            return true;
+        }
+
+        return DB::table('hooey_residence_memberships')
+            ->where('user_id', $user->id)
+            ->where('role', 'owner')
+            ->where('status', 'active')
+            ->where(function ($q) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', Carbon::now());
+            })
+            ->exists();
+    }
+
+    /** Owner house ids of a user (for one-house-one-vote). */
+    public function ownerHouseIds(User $user): array
+    {
+        return array_map('intval', DB::table('hooey_residence_memberships')
+            ->where('user_id', $user->id)
+            ->where('role', 'owner')
+            ->where('status', 'active')
+            ->where(function ($q) {
+                $q->whereNull('expires_at')->orWhere('expires_at', '>', Carbon::now());
+            })
+            ->pluck('residence_id')->all());
+    }
+
     public function hasRole(User $user, string $role): bool
     {
         $gid = $this->groupIdForRole($role);
@@ -180,6 +214,9 @@ class RoleService
         }
         if (! $this->isCertifiedResident($user)) {
             throw new \DomainException('仅认证住户可申请该身份，请先完成房屋认证。');
+        }
+        if ($role === 'hoa_member' && ! $this->isOwner($user)) {
+            throw new \DomainException('业委会成员须为认证业主，住户码身份不能竞选。');
         }
         if ($this->hasRole($user, $role)) {
             throw new \DomainException('你已拥有该身份。');
@@ -266,7 +303,7 @@ class RoleService
             'oppose' => $counts['oppose'],
             'my_vote' => $myVote,
             'is_candidate' => (int) $actor->id === (int) $app->user_id,
-            'can_vote' => $app->status === 'voting' && $this->isCertifiedResident($actor)
+            'can_vote' => $app->status === 'voting' && $this->isOwner($actor)
                 && (int) $actor->id !== (int) $app->user_id
                 && ($app->vote_ends_at === null || Carbon::parse($app->vote_ends_at)->isFuture()),
             'config' => $this->electionConfig(),
@@ -307,8 +344,8 @@ class RoleService
         if (! in_array($choice, ['support', 'oppose'], true)) {
             throw new \DomainException('投票选项无效。');
         }
-        if (! $this->isCertifiedResident($actor)) {
-            throw new \DomainException('仅认证住户可投票。');
+        if (! $this->isOwner($actor)) {
+            throw new \DomainException('业委会投票权属于业主，住户码身份没有投票权。');
         }
         $q = DB::table('hooey_role_applications');
         $app = $applicationId ? $q->where('id', $applicationId)->first()
@@ -324,6 +361,21 @@ class RoleService
         }
         if ((int) $actor->id === (int) $app->user_id) {
             throw new \DomainException('申请人不能给自己投票。');
+        }
+        // One house, one vote: another owner of any of the actor's
+        // houses having voted blocks a second ballot (own change ok).
+        $houseIds = $this->ownerHouseIds($actor);
+        if ($houseIds !== []) {
+            $coOwners = DB::table('hooey_residence_memberships')
+                ->whereIn('residence_id', $houseIds)
+                ->where('role', 'owner')
+                ->where('user_id', '!=', $actor->id)
+                ->pluck('user_id');
+            if ($coOwners->isNotEmpty() && DB::table('hooey_role_votes')
+                ->where('application_id', $app->id)
+                ->whereIn('user_id', $coOwners->all())->exists()) {
+                throw new \DomainException('你家已有一位业主投过票，一户一票。');
+            }
         }
         DB::table('hooey_role_votes')->updateOrInsert(
             ['application_id' => $app->id, 'user_id' => $actor->id],
@@ -531,7 +583,7 @@ class RoleService
         if ($note) {
             $html .= '<p>申请说明：'.nl2br(e($note)).'</p>';
         }
-        $html .= '<p>请认证住户在本帖投票（支持 / 反对，一人一票，可改票，申请人不投自己）。'
+        $html .= '<p>请业主在本帖投票（支持 / 反对，一户一票，可改票，申请人不投自己；住户码身份没有投票权）。'
             .'投票截止：'.$endsAt->format('Y-m-d H:i').'。截止或管理员提前公布后在本帖公布结果；'
             .$rule.'则当选并自动加入'.$label.'组。</p>';
 
