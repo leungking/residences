@@ -48,6 +48,8 @@ const REASON_LABELS: Record<string, string> = {
   'policy-allow': '规则允许',
   'policy-deny': '补丁禁投',
   'no-grant': '无授权',
+  'not-allowed': '不在允许名单',
+  'supplementary-role': '附加身份，不影响资格（资格看基础身份）',
 };
 
 function req(method: string, url: string, body?: any) {
@@ -885,14 +887,15 @@ class ResidencesAdminPage extends ExtensionPage {
       fieldLine(`授权可投组（tag${e.committee_tag_id}.discussion.polls.vote 授权）`, nameList(e.vote_grant_groups)),
       fieldLine('补丁禁投组（物业、商家，双重身份也挡）', nameList(e.denied_groups)),
       fieldLine('规则允许组（补丁中明确允许）', nameList(e.allowed_by_policy_groups)),
+      fieldLine('附加身份组（1+n，不纳入资格判定）', nameList(e.supplementary_groups)),
       m('div', (e.matrix || []).map((row: any) =>
         m('div', { style: cardStyle }, [
           m('div', { style: { fontWeight: 'bold', marginBottom: '8px' } }, `${row.name || ''}（${row.id}）`),
-          fieldLine('投票结果', row.result === 'allowed' ? '能投' : '禁投'),
+          fieldLine('投票结果', row.result === 'allowed' ? '能投' : row.result === 'supplementary' ? '不影响资格' : '禁投'),
           fieldLine('依据', REASON_LABELS[row.reason] || row.reason),
         ])
       )),
-      m('p', '说明：业委会投票仅认证住户可投；管理员不受上述限制（后台直接放行）；游客无法投票。'),
+      m('p', '说明：业委会投票资格看基础身份（认证业主）；业委会筹备组、楼栋联络员、小区志愿者是附加身份（1+n），不纳入资格判定，认证业主同时持有这些身份仍可投票。管理员不受上述限制；游客无法投票。'),
     ]);
   }
 
