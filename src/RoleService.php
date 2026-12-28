@@ -286,8 +286,12 @@ class RoleService
         }
         $candidate = User::find($app->user_id);
         $counts = $this->voteCounts((int) $app->id);
+        $houseIds = $this->ownerHouseIds($actor);
+        $householdVoters = $houseIds === [] ? [$actor->id] : DB::table('hooey_residence_memberships')
+            ->whereIn('residence_id', $houseIds)->where('role', 'owner')->pluck('user_id')->all();
         $myVote = DB::table('hooey_role_votes')
-            ->where('application_id', $app->id)->where('user_id', $actor->id)->value('choice');
+            ->where('application_id', $app->id)->whereIn('user_id', $householdVoters ?: [$actor->id])
+            ->orderByDesc('updated_at')->value('choice');
 
         return [
             'application_id' => (int) $app->id,
@@ -362,25 +366,27 @@ class RoleService
         if ((int) $actor->id === (int) $app->user_id) {
             throw new \DomainException('申请人不能给自己投票。');
         }
-        // One house, one vote: another owner of any of the actor's
-        // houses having voted blocks a second ballot (own change ok).
+        // One house, one vote: any eligible co-owner may change the
+        // household ballot before the deadline; last submission wins.
         $houseIds = $this->ownerHouseIds($actor);
-        if ($houseIds !== []) {
-            $coOwners = DB::table('hooey_residence_memberships')
-                ->whereIn('residence_id', $houseIds)
-                ->where('role', 'owner')
-                ->where('user_id', '!=', $actor->id)
-                ->pluck('user_id');
-            if ($coOwners->isNotEmpty() && DB::table('hooey_role_votes')
-                ->where('application_id', $app->id)
-                ->whereIn('user_id', $coOwners->all())->exists()) {
-                throw new \DomainException('你家已有一位业主投过票，一户一票。');
+        DB::transaction(function () use ($actor, $app, $choice, $houseIds) {
+            if ($houseIds !== []) {
+                $coOwners = DB::table('hooey_residence_memberships')
+                    ->whereIn('residence_id', $houseIds)
+                    ->where('role', 'owner')
+                    ->where('user_id', '!=', $actor->id)
+                    ->pluck('user_id');
+                if ($coOwners->isNotEmpty()) {
+                    DB::table('hooey_role_votes')
+                        ->where('application_id', $app->id)
+                        ->whereIn('user_id', $coOwners->all())->delete();
+                }
             }
-        }
-        DB::table('hooey_role_votes')->updateOrInsert(
-            ['application_id' => $app->id, 'user_id' => $actor->id],
-            ['choice' => $choice, 'created_at' => Carbon::now(), 'updated_at' => Carbon::now()]
-        );
+            DB::table('hooey_role_votes')->updateOrInsert(
+                ['application_id' => $app->id, 'user_id' => $actor->id],
+                ['choice' => $choice, 'created_at' => Carbon::now(), 'updated_at' => Carbon::now()]
+            );
+        });
 
         return $this->electionFor($actor, (int) $app->id, null);
     }
@@ -583,7 +589,7 @@ class RoleService
         if ($note) {
             $html .= '<p>申请说明：'.nl2br(e($note)).'</p>';
         }
-        $html .= '<p>请业主在本帖投票（支持 / 反对，一户一票，可改票，申请人不投自己；住户邀请链接身份没有投票权）。'
+        $html .= '<p>请业主在本帖投票（支持 / 反对，一户一票，同户业主截止前可改票、以最后提交为准，申请人不投自己；住户邀请链接身份没有投票权）。'
             .'投票截止：'.$endsAt->format('Y-m-d H:i').'。截止或管理员提前公布后在本帖公布结果；'
             .$rule.'则当选并自动加入'.$label.'组。</p>';
 
