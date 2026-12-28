@@ -10,11 +10,11 @@ import NotificationGrid from 'flarum/forum/components/NotificationGrid';
 import m from 'mithril';
 
 const SOURCE_LABELS: Record<string, string> = {
-  owner: '业主码',
-  resident: '住户码',
-  merchant: '商家码',
-  official: '公务码',
-  guest: '限时码',
+  owner: '业主邀请链接',
+  resident: '住户邀请链接',
+  merchant: '商家邀请链接',
+  official: '公务邀请链接',
+  guest: '限时邀请链接',
 };
 
 // Invite links carry the code in ?invite=; opening one (guest) pops
@@ -1013,7 +1013,7 @@ class ResidentInviteSection extends Component {
     return m('div.HooeyResidentInvites', { style: 'margin-top:24px; border-top:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding-top:16px;' }, [
       m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '生成住户邀请链接'),
       m('p', { style: 'font-size:16px; line-height:1.8; margin:0 0 10px;' },
-        '住户码给家人住户注册用，注册后为住户身份，没有业委会投票权。每户最多 ' + cap + ' 个账号（含业主），住户码只能用一次、' + (this.data.valid_days || 30) + ' 天有效。'),
+        '住户邀请链接给家人住户注册用，注册后为住户身份，没有业委会投票权。每户最多 ' + cap + ' 个账号（含业主），住户邀请链接只能用一次、' + (this.data.valid_days || 30) + ' 天有效。'),
       this.error ? m('p', { style: 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-size:16px;' }, this.error) : null,
       this.data.houses.length > 1
         ? m('div', { style: 'margin-bottom:10px;' }, [
@@ -1022,11 +1022,11 @@ class ResidentInviteSection extends Component {
               onchange: (e: any) => { this.selectedHouse = e.target.value; },
             }, this.data.houses.map((h: any) =>
               m('option', { value: String(h.residence_id) },
-                h.label + '（已有 ' + h.member_count + ' 个账号' + (h.pending_codes ? '，待用住户码 ' + h.pending_codes + ' 个' : '') + '）'))),
+                h.label + '（已有 ' + h.member_count + ' 个账号' + (h.pending_codes ? '，待用住户邀请链接 ' + h.pending_codes + ' 个' : '') + '）'))),
           ])
         : m('p', { style: 'font-size:16px; margin:0 0 10px; color:var(--muted-color);' },
             this.data.houses[0].label + '：已有 ' + this.data.houses[0].member_count + ' 个账号'
-            + (this.data.houses[0].pending_codes ? '，待用住户码 ' + this.data.houses[0].pending_codes + ' 个' : '')
+            + (this.data.houses[0].pending_codes ? '，待用住户邀请链接 ' + this.data.houses[0].pending_codes + ' 个' : '')
             + '，还可生成 ' + (this.data.houses[0].remaining === null ? '不限' : this.data.houses[0].remaining + ' 个')),
       m('button.Button.Button--primary', {
         type: 'button', disabled: this.busy, onclick: () => this.generate(),
@@ -1688,7 +1688,7 @@ class ResidenceRoleNotification extends (Notification as any) {
               m('i.icon.fas.fa-house.HooeyBoundHouse-icon'),
               m('div', [
                 m('div.HooeyBoundHouse-label', `${h.building}${h.unit} · ${h.room_no}`),
-                m('div.HooeyBoundHouse-note', '已按邀请码自动填好'),
+                m('div.HooeyBoundHouse-note', '已按邀请链接自动填好'),
               ]),
             ]),
           ]),

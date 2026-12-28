@@ -54,25 +54,25 @@ class ValidateInviteOnSaving
         $code = trim((string) ($attrs['invite_code'] ?? ''));
 
         if ($code === '') {
-            throw new ValidationException(['invite_code' => '注册需要提供邀请码。']);
+            throw new ValidationException(['invite_code' => '注册需要提供邀请链接。']);
         }
 
         $invite = InviteCode::findByPlaintext($code);
 
         if (! $invite) {
-            throw new ValidationException(['invite_code' => '邀请码无效。']);
+            throw new ValidationException(['invite_code' => '邀请链接无效。']);
         }
 
         if ($invite->revoked_at !== null) {
-            throw new ValidationException(['invite_code' => '邀请码已作废。']);
+            throw new ValidationException(['invite_code' => '邀请链接已作废。']);
         }
 
         if ($invite->isExpired()) {
-            throw new ValidationException(['invite_code' => '邀请码已过期。']);
+            throw new ValidationException(['invite_code' => '邀请链接已过期。']);
         }
 
         if ($invite->isExhausted()) {
-            throw new ValidationException(['invite_code' => '邀请码已用完。']);
+            throw new ValidationException(['invite_code' => '邀请链接已用完。']);
         }
 
         $requested = isset($attrs['residence_id']) && (int) $attrs['residence_id'] > 0

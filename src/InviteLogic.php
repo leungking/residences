@@ -95,7 +95,7 @@ class InviteLogic
             if ($requestedResidenceId !== null && $requestedResidenceId > 0
                 && $requestedResidenceId !== $assignedResidenceId) {
                 return ['ok' => false, 'residence_id' => null,
-                    'error' => '所选房屋与邀请码绑定的房屋不一致。'];
+                    'error' => '所选房屋与邀请链接绑定的房屋不一致。'];
             }
 
             return ['ok' => true, 'residence_id' => $assignedResidenceId, 'error' => null];
@@ -111,12 +111,12 @@ class InviteLogic
         // name shows room + nickname, so the community supervises.
         if ($type !== 'owner' && ! $allowUnbound) {
             return ['ok' => false, 'residence_id' => null,
-                'error' => '该邀请码未绑定房屋，已停用，请联系管理员换发。'];
+                'error' => '该邀请链接未绑定房屋，已停用，请联系管理员换发。'];
         }
 
         if ($requestedResidenceId === null || $requestedResidenceId <= 0) {
             return ['ok' => false, 'residence_id' => null,
-                'error' => $type === 'owner' ? '请选填你的房号。' : '住户类邀请码必须提供有效房屋。'];
+                'error' => $type === 'owner' ? '请选填你的房号。' : '住户邀请链接必须提供有效房屋。'];
         }
 
         return ['ok' => true, 'residence_id' => $requestedResidenceId, 'error' => null];

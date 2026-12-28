@@ -7,7 +7,7 @@ use Illuminate\Database\Schema\Builder;
  * Additional resident roles (楼栋联络员/业委会筹备组/小区志愿者) are
  * attachments on top of 认证住户, never a registration identity:
  * applications/appointments are recorded in hooey_role_applications.
- * 临时受邀人员 enter only through a 限时码 (invite type guest) and
+ * 临时受邀人员 enter only through a 限时邀请链接 (invite type guest) and
  * their access window lives in hooey_guest_access; expiry removes
  * the group automatically.
  */

@@ -3,11 +3,11 @@ import ExtensionPage from 'flarum/admin/components/ExtensionPage';
 import m from 'mithril';
 
 const TYPE_LABELS: Record<string, string> = {
-  owner: '业主码',
-  resident: '住户码',
-  merchant: '商家码',
-  official: '公务码',
-  guest: '限时码',
+  owner: '业主邀请链接',
+  resident: '住户邀请链接',
+  merchant: '商家邀请链接',
+  official: '公务邀请链接',
+  guest: '限时邀请链接',
 };
 const STATUS_LABELS: Record<string, string> = {
   unused: '未用',
@@ -307,7 +307,7 @@ class ResidencesAdminPage extends ExtensionPage {
   }
 
   async unbindUser(houseId: number, userId: number, username: string) {
-    if (!(await confirmAction(`确定解绑 ${username} 与这套房的认证吗？（邀请码兑换记录会保留，邀请码次数不会恢复。）`))) return;
+    if (!(await confirmAction(`确定解绑 ${username} 与这套房的认证吗？（邀请链接兑换记录会保留，邀请链接次数不会恢复。）`))) return;
     req('DELETE', '/api/hooey/admin/residences/' + houseId + '/bind/' + userId).then(
       () => this.loadHouses(),
       () => {
@@ -550,7 +550,7 @@ class ResidencesAdminPage extends ExtensionPage {
   generateInvites() {
     if (this.invitesGenerating) return;
     if (this.genType === 'resident' && !this.genHouse) {
-      this.invitesError = '住户邀请码必须绑定房屋，请先搜索并选择房屋。';
+      this.invitesError = '住户邀请链接必须绑定房屋，请先搜索并选择房屋。';
       return;
     }
     this.invitesGenerating = true;
@@ -582,7 +582,7 @@ class ResidencesAdminPage extends ExtensionPage {
   }
 
   async revokeInvite(id: number, code: string) {
-    if (!(await confirmAction(`确定作废邀请码 ${code} 的剩余次数吗？作废后无法恢复，已兑换记录不受影响。`))) return;
+    if (!(await confirmAction(`确定作废邀请链接 ${code} 的剩余次数吗？作废后无法恢复，已兑换记录不受影响。`))) return;
     req('POST', '/api/hooey/admin/invites/' + id + '/revoke', {}).then(
       () => this.loadInvites(),
       (err: any) => {
@@ -596,7 +596,7 @@ class ResidencesAdminPage extends ExtensionPage {
     const stats = (this.invitesMeta && this.invitesMeta.stats) || null;
     const total = this.invitesMeta ? this.invitesMeta.total : this.invites.length;
     return m('div', [
-      m('h3', '邀请码管理'),
+      m('h3', '邀请链接管理'),
       stats
         ? m('div', { style: 'margin-bottom:12px;' }, [
             m('strong', '统计'),
@@ -618,7 +618,7 @@ class ResidencesAdminPage extends ExtensionPage {
           ])
         : null,
       m('div', { style: 'border:1px solid #ddd; border-radius:6px; padding:12px; margin-bottom:12px;' }, [
-        m('strong', '生成邀请码'),
+        m('strong', '生成邀请链接'),
         m('div.Form-group', [
           m('label', { style: { display: 'block', marginBottom: '4px' } }, '类型'),
           m('select.FormControl', { style: SELECT_STYLE, value: this.genType, onchange: (e: any) => { this.genType = e.target.value; } },
@@ -627,11 +627,11 @@ class ResidencesAdminPage extends ExtensionPage {
         m('div.Form-group', [
           m('label', { style: { display: 'block', marginBottom: '4px' } },
             this.genType === 'guest'
-              ? '绑定房屋（限时码不绑定房屋）'
+              ? '绑定房屋（限时邀请链接不绑定房屋）'
               : this.genType === 'resident'
                 ? '绑定房屋（必填，搜索选择）'
                 : this.genType === 'owner'
-                  ? '绑定房屋（通用业主码不绑定，注册时自选房号）'
+                  ? '绑定房屋（通用业主邀请链接不绑定，注册时自选房号）'
                   : '绑定房屋（可选，搜索选择）'),
           m('input.FormControl', {
             type: 'text',
@@ -700,12 +700,12 @@ class ResidencesAdminPage extends ExtensionPage {
       this.invitesLoading
         ? m('p', '加载中…')
         : this.invites.length === 0
-          ? m('p', (this.invitesType || this.invitesStatus) ? '没有符合条件的邀请码。' : '暂无邀请码。')
+          ? m('p', (this.invitesType || this.invitesStatus) ? '没有符合条件的邀请链接。' : '暂无邀请链接。')
           : m('div', this.invites.map((c: any) =>
         m('div', { style: cardStyle }, [
           m('div', { style: { fontWeight: 'bold', fontFamily: 'monospace', marginBottom: '8px', wordBreak: 'break-all' } }, c.code),
           fieldLine('类型', TYPE_LABELS[c.type] || c.type),
-          fieldLine('绑定房屋', c.assigned_residence ? c.assigned_residence.label : (c.type === 'owner' ? '通用业主码（注册自选房号）' : '未绑定')),
+          fieldLine('绑定房屋', c.assigned_residence ? c.assigned_residence.label : (c.type === 'owner' ? '通用业主邀请链接（注册自选房号）' : '未绑定')),
           c.batch_label ? fieldLine('批次', c.batch_label) : null,
           c.created_by ? fieldLine('生成人', c.created_by.username) : null,
           fieldLine('已用 / 可用', `${c.used_count} / ${c.max_uses}`),
@@ -832,11 +832,11 @@ class ResidencesAdminPage extends ExtensionPage {
           checked: !!this.settings.allow_unbound_invites,
           onchange: (e: any) => { this.settings.allow_unbound_invites = !!e.target.checked; },
         }),
-        '允许未绑定房屋的旧住户码注册时自选房屋（通用业主码不受此开关影响）',
+        '允许未绑定房屋的旧住户邀请链接注册时自选房屋（通用业主邀请链接不受此开关影响）',
       ]),
-      inputRow('邀请码默认可用次数（1-100）', this.settings.default_invite_max_uses,
+      inputRow('邀请链接默认可用次数（1-100）', this.settings.default_invite_max_uses,
         (v) => { this.settings.default_invite_max_uses = v; }),
-      inputRow('邀请码默认有效天数（0 为不限）', this.settings.default_invite_expires_days,
+      inputRow('邀请链接默认有效天数（0 为不限）', this.settings.default_invite_expires_days,
         (v) => { this.settings.default_invite_expires_days = v; }),
       m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.saveSettings() }, '保存设置'),
       check
@@ -849,7 +849,7 @@ class ResidencesAdminPage extends ExtensionPage {
             fieldLine('认证人数（活跃 / 总）', `${check.membership_counts.active} / ${check.membership_counts.total}`),
             fieldLine('有认证人的房屋', String(check.membership_counts.houses_with_members)),
             fieldLine('超过人数上限的房屋', String(check.membership_counts.over_cap_houses)),
-            fieldLine('邀请码（总 / 已绑定 / 未绑定旧码可用 / 已作废）',
+            fieldLine('邀请链接（总 / 已绑定 / 未绑定旧码可用 / 已作废）',
               `${check.invite_stats.total} / ${check.invite_stats.bound} / ${check.invite_stats.unbound_active_resident} / ${check.invite_stats.revoked}`),
             fieldLine('待审核纠错', String(check.corrections_pending)),
             fieldLine('缺少的预期组', (check.missing_groups || []).join('、') || '无'),
@@ -1024,7 +1024,7 @@ class ResidencesAdminPage extends ExtensionPage {
       : '无';
     return m('div', [
       m('h3', '身份与临时受邀'),
-      m('p', '楼栋联络员、业委会筹备组、小区志愿者、业委会成员仅认证住户可申请；申请自动在业委会筹备板块发竞选帖，认证住户投票，达标当选。后台不直接审核通过，只做截止公布与违规取消。临时受邀人员用限时码注册，到期自动取消。'),
+      m('p', '楼栋联络员、业委会筹备组、小区志愿者、业委会成员仅认证住户可申请；申请自动在业委会筹备板块发竞选帖，认证住户投票，达标当选。后台不直接审核通过，只做截止公布与违规取消。临时受邀人员用限时邀请链接注册，到期自动取消。'),
       this.rolesError ? m('div.Alert.Alert--error', this.rolesError) : null,
       this.rolesLoading ? m('p', '加载中…') : null,
 
@@ -1108,7 +1108,7 @@ class ResidencesAdminPage extends ExtensionPage {
 
       m('h4', '临时受邀人员（' + (d.guests || []).length + '）'),
       (d.guests || []).length === 0
-        ? m('p', '暂无。生成限时码后，注册者会出现在这里。')
+        ? m('p', '暂无。生成限时邀请链接后，注册者会出现在这里。')
         : m('div', [
             inputRow('延期天数', this.guestExtendDays, (v) => { this.guestExtendDays = parseInt(v, 10) || 30; }),
             ...d.guests.map((g: any) =>
@@ -1158,10 +1158,10 @@ class ResidencesAdminPage extends ExtensionPage {
 
   content() {
     return m('div.container', [
-      m('h2', '房屋与邀请码'),
+      m('h2', '房屋与邀请链接'),
       m('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '12px 0' } }, [
         m('button.Button' + (this.tab === 'houses' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('houses') }, '房屋管理'),
-        m('button.Button' + (this.tab === 'invites' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('invites') }, '邀请码管理'),
+        m('button.Button' + (this.tab === 'invites' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('invites') }, '邀请链接管理'),
         m('button.Button' + (this.tab === 'corrections' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('corrections') }, '认证纠错'),
         m('button.Button' + (this.tab === 'settings' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('settings') }, '设置'),
         m('button.Button' + (this.tab === 'eligibility' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('eligibility') }, '投票资格'),

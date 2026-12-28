@@ -31,7 +31,7 @@ use Illuminate\Database\Capsule\Manager as DB;
  *   violations; a clearly labelled special appointment channel
  *   remains for exceptional cases. Revocation leaves the group and
  *   losing resident certification drops the role automatically.
- * - 临时受邀人员 enter only through a 限时码 (invite type "guest"):
+ * - 临时受邀人员 enter only through a 限时邀请链接 (invite type "guest"):
  *   registration joins the group for access_days, then the daily
  *   job removes the group and marks the access expired. Admins can
  *   extend or revoke early from the backend.
@@ -216,7 +216,7 @@ class RoleService
             throw new \DomainException('仅认证住户可申请该身份，请先完成房屋认证。');
         }
         if ($role === 'hoa_member' && ! $this->isOwner($user)) {
-            throw new \DomainException('业委会成员须为认证业主，住户码身份不能竞选。');
+            throw new \DomainException('业委会成员须为认证业主，住户邀请链接身份不能竞选。');
         }
         if ($this->hasRole($user, $role)) {
             throw new \DomainException('你已拥有该身份。');
@@ -345,7 +345,7 @@ class RoleService
             throw new \DomainException('投票选项无效。');
         }
         if (! $this->isOwner($actor)) {
-            throw new \DomainException('业委会投票权属于业主，住户码身份没有投票权。');
+            throw new \DomainException('业委会投票权属于业主，住户邀请链接身份没有投票权。');
         }
         $q = DB::table('hooey_role_applications');
         $app = $applicationId ? $q->where('id', $applicationId)->first()
@@ -583,7 +583,7 @@ class RoleService
         if ($note) {
             $html .= '<p>申请说明：'.nl2br(e($note)).'</p>';
         }
-        $html .= '<p>请业主在本帖投票（支持 / 反对，一户一票，可改票，申请人不投自己；住户码身份没有投票权）。'
+        $html .= '<p>请业主在本帖投票（支持 / 反对，一户一票，可改票，申请人不投自己；住户邀请链接身份没有投票权）。'
             .'投票截止：'.$endsAt->format('Y-m-d H:i').'。截止或管理员提前公布后在本帖公布结果；'
             .$rule.'则当选并自动加入'.$label.'组。</p>';
 

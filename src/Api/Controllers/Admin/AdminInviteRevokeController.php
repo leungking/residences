@@ -28,13 +28,13 @@ class AdminInviteRevokeController implements RequestHandlerInterface
         $code = InviteCode::find($id);
 
         if (! $code) {
-            return $this->error('邀请码不存在。', 404);
+            return $this->error('邀请链接不存在。', 404);
         }
         if ($code->revoked_at !== null) {
-            return $this->error('该邀请码已作废。');
+            return $this->error('该邀请链接已作废。');
         }
         if ($code->isExhausted()) {
-            return $this->error('该邀请码已用完，无剩余次数可作废。');
+            return $this->error('该邀请链接已用完，无剩余次数可作废。');
         }
 
         $code->revoked_at = Carbon::now();

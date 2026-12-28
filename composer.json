@@ -16,7 +16,7 @@
         "leungking-poll-guard",
         "leungking-mortgage-calc"
       ],
-      "title": "lk 房屋与邀请码"
+      "title": "lk 房屋与邀请链接"
     }
   },
   "license": "MIT",
@@ -26,5 +26,5 @@
     "php": "^8.3"
   },
   "type": "flarum-extension",
-  "version": "1.8.5"
+  "version": "1.8.6"
 }

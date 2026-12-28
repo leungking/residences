@@ -116,7 +116,7 @@ class AdminSettingsController implements RequestHandlerInterface
             ->whereColumn('used_count', '<', 'max_uses')
             ->count();
         if ($unboundActive > 0 && ! $this->groups->allowUnboundInvites()) {
-            $warnings[] = '有 '.$unboundActive.' 个未绑定房屋的旧业主/住户邀请码仍未作废；'
+            $warnings[] = '有 '.$unboundActive.' 个未绑定房屋的旧业主/住户邀请链接仍未作废；'
                 .'当前设置下它们注册时会被拒绝，建议作废或开启 allow_unbound_invites。';
         }
 
@@ -210,7 +210,7 @@ class AdminSettingsController implements RequestHandlerInterface
             $this->settings->set('hooey-residences.allow_unbound_invites', $allow ? '1' : '0');
             $changes['allow_unbound_invites'] = ['from' => $old, 'to' => $allow];
             if ($allow) {
-                $warnings[] = '已允许未绑定房屋的旧邀请码注册选房，这会降低认证可信度。';
+                $warnings[] = '已允许未绑定房屋的旧邀请链接注册选房，这会降低认证可信度。';
             }
         }
 

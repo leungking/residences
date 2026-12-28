@@ -120,7 +120,7 @@ class MyInviteCodesController implements RequestHandlerInterface
         $membership = $this->ownerMemberships($userId)
             ->first(fn ($m) => (int) $m->residence_id === $residenceId);
         if (! $membership) {
-            return $this->error('只有该房屋的认证业主可以生成住户码。', 403);
+            return $this->error('只有该房屋的认证业主可以生成住户邀请链接。', 403);
         }
 
         $cap = $this->groups->maxMembersPerHouse();
@@ -135,7 +135,7 @@ class MyInviteCodesController implements RequestHandlerInterface
                         + $this->pendingResidentUses($residenceId);
                     if ($used >= $cap) {
                         throw new \DomainException(
-                            '每户最多 '.$cap.' 个账号（含业主和已生成的住户码），已达上限。'
+                            '每户最多 '.$cap.' 个账号（含业主和已生成的住户邀请链接），已达上限。'
                         );
                     }
                 }
@@ -175,7 +175,7 @@ class MyInviteCodesController implements RequestHandlerInterface
             ->where('type', 'resident')
             ->first();
         if (! $code) {
-            return $this->error('邀请码不存在。', 404);
+            return $this->error('邀请链接不存在。', 404);
         }
         if ($code->revoked_at === null && ! $code->isExhausted()) {
             $code->revoked_at = Carbon::now();

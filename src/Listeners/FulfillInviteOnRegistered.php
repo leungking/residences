@@ -76,7 +76,7 @@ class FulfillInviteOnRegistered
                     ]);
 
                 if ($consumed !== 1) {
-                    throw new \DomainException('邀请码已被用完、作废或过期。');
+                    throw new \DomainException('邀请链接已被用完、作废或过期。');
                 }
 
                 $invite = InviteCode::findOrFail($inviteId);
@@ -124,7 +124,7 @@ class FulfillInviteOnRegistered
                 }
 
                 if ($invite->type === 'guest') {
-                    // 限时码: record the access window; the daily job
+                    // 限时邀请链接: record the access window; the daily job
                     // removes the group when it ends.
                     $days = max(1, min(365, (int) ($invite->access_days ?: 30)));
                     DB::table('hooey_guest_access')->insertOrIgnore([

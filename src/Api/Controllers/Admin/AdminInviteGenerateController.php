@@ -42,7 +42,7 @@ class AdminInviteGenerateController implements RequestHandlerInterface
         $accessDays = isset($input['access_days']) ? (int) $input['access_days'] : 30;
 
         if (! in_array($type, InviteCode::TYPES, true)) {
-            return $this->error('邀请码类型无效。');
+            return $this->error('邀请链接类型无效。');
         }
         if ($count < 1 || $count > 100) {
             return $this->error('生成数量须在 1-100 之间。');
@@ -56,10 +56,10 @@ class AdminInviteGenerateController implements RequestHandlerInterface
         }
 
         if ($type === 'guest') {
-            // 限时码: never house-bound, access window is mandatory
+            // 限时邀请链接: never house-bound, access window is mandatory
             // and the code itself expires with it.
             if ($accessDays < 1 || $accessDays > 365) {
-                return $this->error('限时码有效天数须在 1-365 之间。');
+                return $this->error('限时邀请链接有效天数须在 1-365 之间。');
             }
             $residenceId = null;
             $expiresDays = $accessDays;
@@ -67,7 +67,7 @@ class AdminInviteGenerateController implements RequestHandlerInterface
 
         $residence = null;
         if ($type === 'resident' && $residenceId === null) {
-            return $this->error('住户邀请码必须绑定房屋，请先搜索并选择房屋。');
+            return $this->error('住户邀请链接必须绑定房屋，请先搜索并选择房屋。');
         }
         if ($residenceId !== null) {
             $residence = Residence::find($residenceId);
