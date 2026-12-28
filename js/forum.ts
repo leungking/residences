@@ -1631,6 +1631,7 @@ class ResidenceRoleNotification extends (Notification as any) {
           (res: any) => {
             const data = res.data || {};
             if ((modal.inviteCode || '').trim() !== code) return;
+            modal.inviteType = data.type || null;
             if (data.valid && data.residence) {
               modal.boundHouse = data.residence;
               modal.residenceId = data.residence.id;
@@ -1683,7 +1684,7 @@ class ResidenceRoleNotification extends (Notification as any) {
         );
       }
 
-      if (this.boundHouse) {
+      if (this.boundHouse && this.inviteType !== 'merchant' && this.inviteType !== 'official') {
         const h = this.boundHouse;
         items.add(
           'hooey-residence',
