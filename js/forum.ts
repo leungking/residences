@@ -1670,13 +1670,7 @@ class ResidenceRoleNotification extends (Notification as any) {
           setTimeout(() => lookupInvite(this), 0);
         }
       }
-      if (!this.inviteCode) {
-        items.add(
-          'hooey-invite',
-          m('div.Form-group', [m('div.HooeyFieldNote', '请通过邀请链接注册。')]),
-          15
-        );
-      } else if (this.inviteState === 'invalid') {
+      if (this.inviteCode && this.inviteState === 'invalid') {
         items.add(
           'hooey-invite',
           m('div.Form-group', [m('div.HooeyFieldNote', '邀请链接已失效，请联系发链接的人重新发。')]),
