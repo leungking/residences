@@ -25,6 +25,14 @@ const CORRECTION_STATUS_LABELS: Record<string, string> = {
   approved: '已通过',
   rejected: '已驳回',
 };
+const DISPUTE_STATUS_LABELS: Record<string, string> = {
+  pending: '待处理',
+  rejected: '已驳回异议',
+  revoked: '已撤销认证',
+};
+const MEMBER_ROLE_LABELS: Record<string, string> = {
+  owner: '业主', family: '家属', tenant: '租户',
+};
 
 // Flarum 2.1 app.confirm() returns a Promise<boolean>; fall back to
 // window.confirm on older cores.
@@ -181,6 +189,13 @@ class ResidencesAdminPage extends ExtensionPage {
   correctionsLoading: boolean = false;
   correctionsError: string | null = null;
   correctionOverride: boolean = false;
+
+  disputes: any[] = [];
+  disputesMeta: any = null;
+  disputesStatus: string = 'pending';
+  disputesLoading: boolean = false;
+  disputesError: string | null = null;
+  disputeNote: string = '';
 
   groups: any[] = [];
   settings: any = null;
@@ -755,6 +770,7 @@ class ResidencesAdminPage extends ExtensionPage {
     });
     body.max_members_per_house = parseInt(this.settings.max_members_per_house, 10) || 0;
     body.allow_unbound_invites = !!this.settings.allow_unbound_invites;
+    body.house_disputes_enabled = this.settings.house_disputes_enabled !== false;
     body.default_invite_max_uses = parseInt(this.settings.default_invite_max_uses, 10) || 1;
     body.default_invite_expires_days = parseInt(this.settings.default_invite_expires_days, 10) || 0;
     req('PATCH', '/api/hooey/admin/settings', body).then(
@@ -827,6 +843,14 @@ class ResidencesAdminPage extends ExtensionPage {
         }),
         '允许未绑定房屋的旧住户邀请链接注册时自选房屋（通用业主邀请链接不受此开关影响）',
       ]),
+      m('label', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '12px' } }, [
+        m('input', {
+          type: 'checkbox',
+          checked: this.settings.house_disputes_enabled !== false,
+          onchange: (e: any) => { this.settings.house_disputes_enabled = !!e.target.checked; },
+        }),
+        '房号异议（默认开：同户成员在「我的房屋」互看本户账号并举报冒填/填错；关闭后前台隐藏且不能新举报，已有待处理仍可在「房号异议」页签处理）',
+      ]),
       inputRow('邀请链接默认可用次数（1-100）', this.settings.default_invite_max_uses,
         (v) => { this.settings.default_invite_max_uses = v; }),
       inputRow('邀请链接默认有效天数（0 为不限）', this.settings.default_invite_expires_days,
@@ -845,6 +869,7 @@ class ResidencesAdminPage extends ExtensionPage {
             fieldLine('邀请链接（总 / 已绑定 / 未绑定旧码可用 / 已作废）',
               `${check.invite_stats.total} / ${check.invite_stats.bound} / ${check.invite_stats.unbound_active_resident} / ${check.invite_stats.revoked}`),
             fieldLine('待审核纠错', String(check.corrections_pending)),
+            fieldLine('待处理房号异议', String(check.house_disputes_pending ?? 0)),
             fieldLine('缺少的预期组', (check.missing_groups || []).join('、') || '无'),
           ])
         : null,
@@ -975,6 +1000,93 @@ class ResidencesAdminPage extends ExtensionPage {
     ]);
   }
 
+
+
+  // ---------------- house disputes （房号异议） ----------------
+
+  loadDisputes() {
+    this.disputesLoading = true;
+    this.disputesError = null;
+    const params = ['page=1', 'per_page=50'];
+    if (this.disputesStatus) params.push('status=' + this.disputesStatus);
+    req('GET', '/api/hooey/admin/house-disputes?' + params.join('&')).then(
+      (res: any) => {
+        this.disputes = res.data || [];
+        this.disputesMeta = res.meta || null;
+        this.disputesLoading = false;
+        m.redraw();
+      },
+      (err: any) => {
+        this.disputesError = errDetail(err, '加载失败，请刷新重试。');
+        this.disputesLoading = false;
+        m.redraw();
+      }
+    );
+  }
+
+  async reviewDispute(d: any, action: string) {
+    const label = action === 'revoke' ? '撤销被举报认证' : '驳回异议';
+    const who = (d.house_label || '') + ' · ' + (d.reported_name || d.reported_username || d.reported_user_id);
+    if (!(await confirmAction('确定' + label + '吗？' + who
+      + (action === 'revoke' ? '。撤销后该账号失去本户认证（无其他房屋时同时移出认证住户组），举报人与被举报人都会收到站内通知。' : '。被举报认证保留，举报人与被举报人都会收到站内通知。')))) return;
+    req('POST', '/api/hooey/admin/house-disputes/' + d.id + '/' + action, {
+      review_note: this.disputeNote.trim(),
+    }).then(
+      () => { this.disputeNote = ''; this.loadDisputes(); },
+      (err: any) => {
+        this.disputesError = errDetail(err, '处理失败。');
+        m.redraw();
+      }
+    );
+  }
+
+  disputesPane() {
+    return m('div', [
+      m('h3', '房号异议处理' + (this.disputesMeta ? '（待处理 ' + (this.disputesMeta.pending ?? 0) + '）' : '')),
+      m('p', '同户成员举报本户账号冒填/填错房号。驳回异议保留被举报认证；撤销被举报认证移除其本户认证。真实住户填错房号的，用「房屋管理」的改房号迁移，不要撤销。全部处理留记录并站内通知管理员、举报人、被举报人。'),
+      m('div.Form-group', [
+        m('label', { style: { display: 'block', marginBottom: '4px' } }, '状态筛选'),
+        m('select.FormControl', {
+          style: SELECT_STYLE,
+          value: this.disputesStatus,
+          onchange: (e: any) => { this.disputesStatus = e.target.value; this.loadDisputes(); },
+        }, [
+          m('option', { value: '', style: OPTION_STYLE }, '全部记录'),
+          ...Object.keys(DISPUTE_STATUS_LABELS).map((st) =>
+            m('option', { value: st, style: OPTION_STYLE }, DISPUTE_STATUS_LABELS[st])),
+        ]),
+      ]),
+      inputRow('处理备注（可选，随通知发给举报人与被举报人）', this.disputeNote,
+        (v) => { this.disputeNote = v; }),
+      this.disputesError ? m('div.Alert.Alert--error', this.disputesError) : null,
+      this.disputesLoading
+        ? m('p', '加载中…')
+        : this.disputes.length === 0
+          ? m('p', '暂无房号异议。')
+          : m('div', this.disputes.map((d: any) =>
+              m('div', { style: cardStyle }, [
+                m('div', { style: { fontWeight: 'bold', marginBottom: '8px' } },
+                  (d.house_label || '') + '：' + (d.reporter_name || '') + ' 举报 ' + (d.reported_name || '')),
+                fieldLine('状态', DISPUTE_STATUS_LABELS[d.status] || d.status),
+                fieldLine('举报人', (d.reporter_name || '') + (d.reporter_username ? '（' + d.reporter_username + '）' : '')),
+                fieldLine('被举报人', (d.reported_name || '') + (d.reported_username ? '（' + d.reported_username + '）' : '')
+                  + ' · ' + (MEMBER_ROLE_LABELS[d.reported_role] || d.reported_role || '')
+                  + (d.status === 'pending' ? (d.reported_still_member ? ' · 仍为本户认证成员' : ' · 已不在本户名下') : '')),
+                fieldLine('本户账号数', String(d.house_member_count ?? '')),
+                fieldLine('举报理由', d.reason),
+                fieldLine('提交时间', d.created_at || ''),
+                d.reviewed_at ? fieldLine('处理', (d.reviewer_username || d.reviewed_by || '') + ' · ' + d.reviewed_at) : null,
+                d.review_note ? fieldLine('处理备注', d.review_note) : null,
+                d.status === 'pending'
+                  ? m('div', { style: btnRowStyle }, [
+                      m('button.Button', { style: noWrapBtn, onclick: () => this.reviewDispute(d, 'reject') }, '驳回异议'),
+                      m('button.Button.Button--primary', { style: noWrapBtn, onclick: () => this.reviewDispute(d, 'revoke') }, '撤销被举报认证'),
+                    ])
+                  : null,
+              ])
+            )),
+    ]);
+  }
 
   // ---------------- roles & temporary guests ----------------
 
@@ -1144,6 +1256,7 @@ class ResidencesAdminPage extends ExtensionPage {
     this.tab = tab;
     if (tab === 'invites' && !this.invitesMeta) this.loadInvites();
     if (tab === 'corrections' && !this.correctionsMeta) this.loadCorrections();
+    if (tab === 'disputes' && !this.disputesMeta) this.loadDisputes();
     if (tab === 'settings' && !this.settings) this.loadSettings();
     if (tab === 'eligibility' && !this.eligibility) this.loadEligibility();
     if (tab === 'roles' && !this.rolesData) this.loadRoles();
@@ -1156,6 +1269,7 @@ class ResidencesAdminPage extends ExtensionPage {
         m('button.Button' + (this.tab === 'houses' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('houses') }, '房屋管理'),
         m('button.Button' + (this.tab === 'invites' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('invites') }, '邀请链接管理'),
         m('button.Button' + (this.tab === 'corrections' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('corrections') }, '认证纠错'),
+        m('button.Button' + (this.tab === 'disputes' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('disputes') }, '房号异议'),
         m('button.Button' + (this.tab === 'settings' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('settings') }, '设置'),
         m('button.Button' + (this.tab === 'eligibility' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('eligibility') }, '投票资格'),
         m('button.Button' + (this.tab === 'roles' ? '.Button--primary' : ''), { style: noWrapBtn, onclick: () => this.switchTab('roles') }, '身份与临时受邀'),
@@ -1163,6 +1277,7 @@ class ResidencesAdminPage extends ExtensionPage {
       this.tab === 'houses' ? this.housesPane() : null,
       this.tab === 'invites' ? this.invitesPane() : null,
       this.tab === 'corrections' ? this.correctionsPane() : null,
+      this.tab === 'disputes' ? this.disputesPane() : null,
       this.tab === 'settings' ? this.settingsPane() : null,
       this.tab === 'eligibility' ? this.eligibilityPane() : null,
       this.tab === 'roles' ? this.rolesPane() : null,

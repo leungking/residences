@@ -30,6 +30,7 @@ php flarum cache:clear
 | `hooey-residences.group_official` | 空 | 公务/物业组 id；空时按「物业服务/物业/公务」解析 |
 | `hooey-residences.max_members_per_house` | 4 | 每户活跃认证人数上限，0 为不限 |
 | `hooey-residences.allow_unbound_invites` | 0 | 是否允许未绑定房屋的旧业主/住户邀请链接注册时自选房屋 |
+| `hooey-residences.house_disputes_enabled` | 1 | 房号异议开关（后台「设置」页签可见）；关闭后前台隐藏且不能新举报，已有待处理仍可处理 |
 
 组映射不能指向 Admin(1)/Guest(2)；指向 Member(3)/Mod(4) 会给出警告。
 映射可清空（清空后按组名解析）。
@@ -101,3 +102,25 @@ php flarum cache:clear
 在竞选帖并通知申请人，达标自动入组。管理员特殊任命保留为明示的
 非选举通道。`/my-roles` 管当前身份与申请入口，`/elections` 管
 投票与结果，两页互链。
+
+## 房号异议（1.9.0）
+
+登录后显示名带房号+昵称，同户成员互相监督：已认证成员在「我的房屋」
+看到本户全部已认证账号（昵称/角色/数量，仅本户；访客与外户不可见，
+接口不接受房屋参数、无法枚举他户），可对本户账号举报冒填/填错
+（理由 5-1000 字）。不能举报自己（自己的填错走「认证纠错」），同一
+举报人对同一账号的待处理异议不可重复提交；仅同户已认证成员可举报，
+被举报人也须仍为本户已认证成员。
+
+管理员在后台「房号异议」页签处理：驳回异议（保留认证）或撤销被举报
+认证（移除其本户认证，无其他房屋时同步移出认证住户组；同账号同户的
+其他待处理异议一并结案）。全部记录按状态可查（举报人/被举报人/房号/
+角色/理由/处理人/备注均留痕，账号或认证移除后记录仍可读）。提交与
+处理结果均站内通知管理员、举报人与被举报人。真实住户填错房号的，
+管理员原有改房号（认证迁移）保留，用迁移不要撤销。
+
+接口：`GET /api/hooey/my-house-members`（本户账号+我提交的异议）、
+`POST /api/hooey/house-disputes`（提交）、
+`GET /api/hooey/admin/house-disputes?status=pending`、
+`POST /api/hooey/admin/house-disputes/{id}/reject|revoke`（管理员）。
+迁移新增 `hooey_house_disputes` 表，升级后执行 `php flarum migrate`。

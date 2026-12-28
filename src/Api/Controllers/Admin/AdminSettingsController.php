@@ -6,6 +6,9 @@ use Flarum\Group\Group;
 use Flarum\Settings\SettingsRepositoryInterface;
 use Hooey\Residences\Audit;
 use Hooey\Residences\GroupResolver;
+use Hooey\Residences\HouseDispute;
+use Hooey\Residences\HouseDisputeLogic;
+use Hooey\Residences\HouseDisputeService;
 use Hooey\Residences\InviteCode;
 use Hooey\Residences\InviteLogic;
 use Hooey\Residences\Residence;
@@ -62,6 +65,9 @@ class AdminSettingsController implements RequestHandlerInterface
 
         $data['max_members_per_house'] = $this->groups->maxMembersPerHouse();
         $data['allow_unbound_invites'] = $this->groups->allowUnboundInvites();
+        $data['house_disputes_enabled'] = HouseDisputeLogic::isEnabledSetting(
+            $this->settings->get(HouseDisputeService::SETTING_KEY)
+        );
         $data['default_invite_max_uses'] = max(1, min(100, (int) $this->settings->get('hooey-residences.default_invite_max_uses', 1)));
         $data['default_invite_expires_days'] = max(0, min(3650, (int) $this->settings->get('hooey-residences.default_invite_expires_days', 0)));
         $data['self_check'] = $this->selfCheck();
@@ -152,9 +158,25 @@ class AdminSettingsController implements RequestHandlerInterface
             ],
             'residences_total' => Residence::count(),
             'corrections_pending' => ResidenceCorrection::where('status', 'pending')->count(),
+            'house_disputes_pending' => $this->houseDisputesPending(),
+            'house_disputes_enabled' => HouseDisputeLogic::isEnabledSetting(
+                $this->settings->get(HouseDisputeService::SETTING_KEY)
+            ),
             'max_members_per_house' => $cap,
             'allow_unbound_invites' => $this->groups->allowUnboundInvites(),
         ];
+    }
+
+    /** Pending 房号异议 count; 0 before the 1.9.0 migration has run. */
+    private function houseDisputesPending(): int
+    {
+        try {
+            $schema = \Illuminate\Database\Capsule\Manager::connection()->getSchemaBuilder();
+            return $schema->hasTable('hooey_house_disputes')
+                ? HouseDispute::where('status', 'pending')->count() : 0;
+        } catch (\Throwable $e) {
+            return 0;
+        }
     }
 
     private function update(ServerRequestInterface $request, int $actorId): ResponseInterface
@@ -212,6 +234,13 @@ class AdminSettingsController implements RequestHandlerInterface
             if ($allow) {
                 $warnings[] = '已允许未绑定房屋的旧邀请链接注册选房，这会降低认证可信度。';
             }
+        }
+
+        if (array_key_exists('house_disputes_enabled', $input)) {
+            $enabled = ! empty($input['house_disputes_enabled']);
+            $old = $this->settings->get(HouseDisputeService::SETTING_KEY);
+            $this->settings->set(HouseDisputeService::SETTING_KEY, $enabled ? '1' : '0');
+            $changes['house_disputes_enabled'] = ['from' => $old, 'to' => $enabled];
         }
 
         foreach (['default_invite_max_uses' => [1, 100], 'default_invite_expires_days' => [0, 3650]] as $field => [$min, $max]) {

@@ -4,7 +4,7 @@
       "Hooey\\Residences\\": "src/"
     }
   },
-  "description": "Housing data, residence-bound invite-code registration, certification corrections, additional resident roles (building liaison / HOA-prep / volunteer / committee member, certified residents only, elected by vote in the committee-prep board) and time-limited guest invite codes with automatic expiry.",
+  "description": "Housing data, residence-bound invite-code registration, certification corrections, same-house member list with house-number disputes (report a housemate account, admin reject/revoke), additional resident roles (building liaison / HOA-prep / volunteer / committee member, certified residents only, elected by vote in the committee-prep board) and time-limited guest invite codes with automatic expiry.",
   "extra": {
     "flarum-extension": {
       "icon": {
@@ -26,5 +26,5 @@
     "php": "^8.3"
   },
   "type": "flarum-extension",
-  "version": "1.8.7"
+  "version": "1.9.0"
 }

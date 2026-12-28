@@ -948,6 +948,169 @@ class CorrectionSection extends Component {
 
 
 
+
+// ---- 房号异议 section (on /my-houses, same-house certified only) ----
+// Display names already show 房号 · 昵称 to logged-in viewers, so
+// housemates mutually supervise: this lists the certified accounts of
+// the actor's OWN house(s) only (the API takes no house parameter, so
+// guests/outsiders can never enumerate another house) and lets a
+// housemate report an account as 冒填/填错 with a reason. Admins then
+// reject the dispute or revoke that certification (backend 房号异议
+// tab); admins + reporter + reported get in-site notifications.
+const DISPUTE_STATUS_LABELS: Record<string, string> = {
+  pending: '待处理',
+  rejected: '已驳回',
+  revoked: '已撤销认证',
+};
+
+class HouseMembersSection extends Component {
+  loading: boolean = true;
+  data: any = null;
+  error: string | null = null;
+  notice: string | null = null;
+  reportTarget: any = null; // {residence_id, house_label, member}
+  reason: string = '';
+  busy: boolean = false;
+
+  oninit(vnode: any) {
+    super.oninit(vnode);
+    this.load();
+  }
+
+  load() {
+    (app as any).request({ method: 'GET', url: '/api/hooey/my-house-members' }).then(
+      (res: any) => {
+        this.data = res.data || null;
+        this.loading = false;
+        m.redraw();
+      },
+      () => {
+        // Guests / inactive accounts / feature off: render nothing.
+        this.data = null;
+        this.loading = false;
+        m.redraw();
+      }
+    );
+  }
+
+  submitReport() {
+    if (!this.reportTarget || this.busy) return;
+    if (this.reason.trim().length < 5) {
+      this.error = '请填写举报理由（至少 5 字）。';
+      return;
+    }
+    this.busy = true;
+    this.error = null;
+    (app as any)
+      .request({
+        method: 'POST',
+        url: '/api/hooey/house-disputes',
+        body: {
+          residence_id: this.reportTarget.residence_id,
+          reported_user_id: this.reportTarget.member.user_id,
+          reason: this.reason.trim(),
+        },
+      })
+      .then(
+        () => {
+          this.busy = false;
+          this.notice = '房号异议已提交，等待管理员处理。';
+          this.reportTarget = null;
+          this.reason = '';
+          this.load();
+          m.redraw();
+        },
+        (err: any) => {
+          this.busy = false;
+          this.error = apiError(err);
+          m.redraw();
+        }
+      );
+  }
+
+  view() {
+    if (this.loading || !this.data || !this.data.enabled || !(this.data.houses || []).length) {
+      return null;
+    }
+    const disputes = this.data.my_disputes || [];
+    return m('div.HooeyHouseMembers', { style: 'margin-top:24px; border-top:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); padding-top:16px;' }, [
+      m('h3', { style: 'font-size:16px; margin:0 0 8px;' }, '本户账号与房号异议'),
+      this.notice ? m('p', { style: 'color:color-mix(in srgb, #15803d 60%, var(--text-color)); font-size:16px;' }, this.notice) : null,
+      this.error ? m('p', { style: 'color:color-mix(in srgb, #dc2626 60%, var(--text-color)); font-size:16px;' }, this.error) : null,
+      ...this.data.houses.map((h: any) =>
+        m('div', { key: h.residence_id, style: 'margin-bottom:16px;' }, [
+          m('div', { style: 'font-size:16px; font-weight:bold; margin-bottom:8px;' },
+            h.house_label + ' · 本户账号 ' + h.member_count + ' 个'),
+          ...(h.members || []).map((member: any) =>
+            m('div', {
+              key: member.user_id,
+              style: 'display:flex; flex-wrap:wrap; gap:8px; align-items:center; border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:10px; margin-bottom:8px; font-size:16px;',
+            }, [
+              m('span', { style: 'font-weight:bold;' }, member.nickname),
+              m('span', { style: 'color:var(--muted-color);' },
+                (ROLE_LABELS[member.role] || member.role)
+                + (member.is_self ? ' · 本人' : '')
+                + (member.certified_at ? ' · 认证于 ' + member.certified_at : '')),
+              member.is_self
+                ? null
+                : member.my_pending_dispute_id
+                  ? m('span', { style: 'margin-left:auto; color:var(--muted-color);' }, '已举报，待处理')
+                  : m('button.Button', {
+                      type: 'button',
+                      style: 'margin-left:auto; white-space:nowrap;',
+                      onclick: () => {
+                        this.reportTarget = { residence_id: h.residence_id, house_label: h.house_label, member };
+                        this.reason = '';
+                        this.error = null;
+                        this.notice = null;
+                        m.redraw();
+                      },
+                    }, '举报房号异议'),
+            ])
+          ),
+        ])
+      ),
+      this.reportTarget
+        ? m('div', { style: 'border:1px solid color-mix(in srgb, #dc2626 45%, transparent); border-radius:8px; padding:12px; margin-bottom:16px;' }, [
+            m('div', { style: 'font-size:16px; font-weight:bold; margin-bottom:8px;' },
+              '举报 ' + this.reportTarget.house_label + ' · ' + this.reportTarget.member.nickname),
+            m('label', { style: 'display:block; font-size:16px; margin-bottom:4px;' }, '举报理由（冒填/填错的依据，5-1000 字）'),
+            m('textarea', {
+              style: INPUT_STYLE,
+              rows: 3,
+              placeholder: '如：本户没有这个人，疑似冒填本户房号…',
+              value: this.reason,
+              oninput: (e: any) => { this.reason = e.target.value; },
+            }),
+            m('p', { style: 'color:var(--muted-color); font-size:14px; margin:6px 0;' },
+              '提交后管理员与被举报人会收到站内通知，管理员核实后驳回异议或撤销其本户认证。'),
+            m('div', { style: 'display:flex; flex-wrap:wrap; gap:8px;' }, [
+              m('button.Button.Button--primary', {
+                type: 'button', disabled: this.busy, onclick: () => this.submitReport(),
+              }, this.busy ? '提交中…' : '提交房号异议'),
+              m('button.Button', {
+                type: 'button', disabled: this.busy,
+                onclick: () => { this.reportTarget = null; this.reason = ''; m.redraw(); },
+              }, '取消'),
+            ]),
+          ])
+        : null,
+      disputes.length
+        ? m('div', [
+            m('h4', { style: 'font-size:16px; margin:0 0 8px;' }, '我提交的房号异议'),
+            ...disputes.map((d: any) =>
+              m('div', { key: d.id, style: 'border:1px solid color-mix(in srgb, var(--muted-color) 35%, transparent); border-radius:8px; padding:10px; margin-bottom:8px; font-size:16px;' }, [
+                m('div', (d.house_label || '') + ' · ' + (d.reported_name || '') + ' · ' + (DISPUTE_STATUS_LABELS[d.status] || d.status)),
+                m('div', { style: 'color:var(--muted-color); font-size:14px;' },
+                  d.reason + (d.review_note ? '（处理备注：' + d.review_note + '）' : '')),
+              ])
+            ),
+          ])
+        : null,
+    ]);
+  }
+}
+
 // Owner-generated resident codes on /my-houses. Declaration is part
 // of the design: resident-code members have no committee vote.
 class ResidentInviteSection extends Component {
@@ -1146,6 +1309,7 @@ class MyHousesPage extends Component {
           ])
         )
       ),
+        m(HouseMembersSection),
         m(ResidentInviteSection),
         m(CorrectionSection, { houses: this.houses }),
     ]));
@@ -1373,6 +1537,34 @@ class ResidenceRoleNotification extends (Notification as any) {
   }
 }
 
+
+class HouseDisputeNotification extends (Notification as any) {
+  view(vnode: any) {
+    const v: any = super.view(vnode);
+    if (v && v.attrs) {
+      v.attrs.avatar = m('span.Avatar.SystemNotificationAvatar', {
+        title: '系统通知', 'aria-label': '系统通知',
+        style: 'background:linear-gradient(135deg,#0e7c86,#0a5c66);color:#fff;',
+      }, m('i.fas.fa-bell', { 'aria-hidden': 'true' }));
+    }
+    return v;
+  }
+  icon() { return 'fas fa-house'; }
+  href() { return '/my-houses'; }
+  content() {
+    const c = this.attrs.notification.content() || {};
+    const who = (c.house_label ? c.house_label + ' · ' : '') + (c.reported_name || '');
+    return c.status === 'submitted' ? '房号异议：' + who + ' 被举报'
+      : c.status === 'rejected' ? '房号异议已驳回：' + who
+      : c.status === 'revoked' ? '房号异议已处理，认证已撤销：' + who
+      : '房号异议状态更新：' + who;
+  }
+  excerpt() {
+    const c = this.attrs.notification.content() || {};
+    return c.review_note || c.reason || '';
+  }
+}
+
 (app as any).initializers.add('leungking-residences', () => {
   // Guide residents who have not set a nickname yet (random backend
   // username, shown as 新邻居) to set one; once per browser session.
@@ -1435,11 +1627,17 @@ class ResidenceRoleNotification extends (Notification as any) {
   };
   try {
     (app as any).notificationComponents.residenceRole = ResidenceRoleNotification;
+    (app as any).notificationComponents.houseDispute = HouseDisputeNotification;
     extend((NotificationGrid as any).prototype, 'notificationTypes', function (items: any) {
       items.add('residenceRole', {
         name: 'residenceRole',
         icon: 'fas fa-id-badge',
         label: (app as any).translator.trans('leungking-residences.forum.settings.notify_role_label'),
+      });
+      items.add('houseDispute', {
+        name: 'houseDispute',
+        icon: 'fas fa-house',
+        label: (app as any).translator.trans('leungking-residences.forum.settings.notify_house_dispute_label'),
       });
     });
   } catch (e) { /* best-effort */ }

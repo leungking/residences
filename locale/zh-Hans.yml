@@ -6,9 +6,12 @@ leungking-residences:
     group_official: 公务/物业组
     max_members_per_house: 每户认证人数上限（0 为不限）
     allow_unbound_invites: 允许未绑定房屋的旧邀请链接注册选房
+    house_disputes_enabled: 房号异议（同户成员互看本户账号并举报冒填/填错）
   forum:
     my_houses: 我的房屋
     verified_badge: 已认证
     correction: 认证纠错
+    house_dispute: 房号异议
     settings:
       notify_role_label: 身份申请与审核结果提醒我（站内通知）
+      notify_house_dispute_label: 房号异议提交与处理结果提醒我（站内通知）

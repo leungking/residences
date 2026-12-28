@@ -11,6 +11,7 @@ use Hooey\Residences\Api\Controllers\Admin\AdminInviteGenerateController;
 use Hooey\Residences\Api\Controllers\Admin\AdminInviteRevokeController;
 use Hooey\Residences\Api\Controllers\Admin\AdminInvitesController;
 use Hooey\Residences\Api\Controllers\Admin\AdminResidenceBindController;
+use Hooey\Residences\Api\Controllers\Admin\AdminHouseDisputesController;
 use Hooey\Residences\Api\Controllers\Admin\AdminResidenceCorrectionsController;
 use Hooey\Residences\Api\Controllers\Admin\AdminResidencesController;
 use Hooey\Residences\Api\Controllers\Admin\AdminSelfCheckController;
@@ -23,7 +24,9 @@ use Hooey\Residences\Api\Controllers\RoleVotesController;
 use Hooey\Residences\Api\Controllers\Admin\AdminRolesController;
 use Hooey\Residences\Console\RoleCleanupCommand;
 use Hooey\Residences\Console\RoleCleanupSchedule;
+use Hooey\Residences\Notification\HouseDisputeBlueprint;
 use Hooey\Residences\Notification\RoleBlueprint;
+use Hooey\Residences\Api\Controllers\HouseDisputesController;
 use Hooey\Residences\Api\Controllers\ResidenceCorrectionsController;
 use Hooey\Residences\Api\Controllers\SearchResidencesController;
 use Hooey\Residences\Api\Controllers\HouseCandidatesController;
@@ -65,6 +68,9 @@ return [
         ->default('hooey-residences.role_election_tag_slug', 'hoa')
         ->default('hooey-residences.max_members_per_house', 6)
         ->default('hooey-residences.allow_unbound_invites', 0)
+        // 房号异议 (same-house member list + report): default ON,
+        // visible switch in the backend 设置 tab.
+        ->default('hooey-residences.house_disputes_enabled', 1)
         ->default('hooey-residences.default_invite_max_uses', 1)
         ->default('hooey-residences.default_invite_expires_days', 0)
         // Resolved resident group id for the forum badge dedupe, so
@@ -93,6 +99,8 @@ return [
         ->post('/hooey/house-login', 'hooey.house-login', HouseLoginController::class)
         ->post('/hooey/house-candidates', 'hooey.house-candidates', HouseCandidatesController::class)
         ->post('/hooey/nickname-login', 'hooey.nickname-login', NicknameLoginController::class)
+        ->get('/hooey/my-house-members', 'hooey.my-house-members', HouseDisputesController::class)
+        ->post('/hooey/house-disputes', 'hooey.house-disputes.store', HouseDisputesController::class)
         ->post('/hooey/residence-corrections', 'hooey.residence-corrections.store', ResidenceCorrectionsController::class)
         ->get('/hooey/my-residence-corrections', 'hooey.my-residence-corrections', ResidenceCorrectionsController::class)
         ->get('/hooey/admin/residences', 'hooey.admin.residences', AdminResidencesController::class)
@@ -107,6 +115,8 @@ return [
         ->post('/hooey/admin/invites/{id}/revoke', 'hooey.admin.invites.revoke', AdminInviteRevokeController::class)
         ->get('/hooey/admin/residence-corrections', 'hooey.admin.residence-corrections', AdminResidenceCorrectionsController::class)
         ->post('/hooey/admin/residence-corrections/{id}/{action:approve|reject}', 'hooey.admin.residence-corrections.review', AdminResidenceCorrectionsController::class)
+        ->get('/hooey/admin/house-disputes', 'hooey.admin.house-disputes', AdminHouseDisputesController::class)
+        ->post('/hooey/admin/house-disputes/{id}/{action:reject|revoke}', 'hooey.admin.house-disputes.review', AdminHouseDisputesController::class)
         ->get('/hooey/admin/settings', 'hooey.admin.settings', AdminSettingsController::class)
         ->patch('/hooey/admin/settings', 'hooey.admin.settings.update', AdminSettingsController::class),
 
@@ -117,7 +127,8 @@ return [
         ->schedule(RoleCleanupCommand::class, RoleCleanupSchedule::class),
 
     (new Extend\Notification())
-        ->type(RoleBlueprint::class, ['alert']),
+        ->type(RoleBlueprint::class, ['alert'])
+        ->type(HouseDisputeBlueprint::class, ['alert']),
 
     (new Extend\Event())
         ->listen(Saving::class, ValidateInviteOnSaving::class)

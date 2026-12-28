@@ -6,9 +6,12 @@ leungking-residences:
     group_official: Official/property group
     max_members_per_house: Max certified members per house (0 = unlimited)
     allow_unbound_invites: Allow legacy unbound invite codes to pick a house at registration
+    house_disputes_enabled: House-number disputes (housemates see same-house accounts and report wrong-house claims)
   forum:
     my_houses: My houses
     verified_badge: Verified
     correction: Certification correction
+    house_dispute: House-number dispute
     settings:
       notify_role_label: Notify me about role applications and decisions (in-site)
+      notify_house_dispute_label: Notify me about house-number disputes and decisions (in-site)
